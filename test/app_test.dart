@@ -100,4 +100,38 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('긴급 요청 연습'), findsNothing);
   });
+
+  testWidgets('the demo-tag button returns from the reader to confirmation', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const YaksonApp(links: Stream.empty()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('내 약통'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('약통 태그 읽기'));
+    await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(find.text('예시 태그로 체험').hitTestable(), 150);
+    await tester.tap(find.text('예시 태그로 체험'));
+    await tester.pumpAndSettle();
+    expect(find.text('예시 복약 기록을\n남겨 주세요'), findsOneWidget);
+    expect(find.text('예시 태그로 체험'), findsNothing);
+  });
+
+  testWidgets(
+    'a system link dismisses the reader before opening confirmation',
+    (tester) async {
+      final links = StreamController<Uri>();
+      addTearDown(links.close);
+      await tester.pumpWidget(YaksonApp(links: links.stream));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('내 약통'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('약통 태그 읽기'));
+      await tester.pumpAndSettle();
+      links.add(Uri.parse('https://yakson.example/tag/demo-pillbox'));
+      await tester.pumpAndSettle();
+      expect(find.text('예시 복약 기록을\n남겨 주세요'), findsOneWidget);
+      expect(find.text('예시 태그로 체험'), findsNothing);
+    },
+  );
 }

@@ -68,6 +68,7 @@ class _HomeState extends State<_Home> {
   DoseMethod _method = DoseMethod.button;
   BannerData? _banner;
   Uri? _pending;
+  MaterialPageRoute<void>? _scanRoute;
 
   DateTime get _now {
     final today = DateTime.now();
@@ -145,6 +146,10 @@ class _HomeState extends State<_Home> {
   }
 
   void _onTag(Uri? tag) {
+    final scan = _scanRoute;
+    if (scan != null && scan.isActive) {
+      scan.navigator?.removeRoute(scan);
+    }
     final plan = _plan;
     final result = plan.read(tag, tagHost);
     final dose = result.dose;
@@ -230,9 +235,14 @@ class _HomeState extends State<_Home> {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(message)));
 
-  void _startScan() => Navigator.of(
-    context,
-  ).push<void>(MaterialPageRoute(builder: (_) => ScanPage(onScan: _onTag)));
+  Future<void> _startScan() async {
+    final route = MaterialPageRoute<void>(
+      builder: (_) => ScanPage(onScan: _onTag),
+    );
+    _scanRoute = route;
+    await Navigator.of(context).push(route);
+    if (_scanRoute == route) _scanRoute = null;
+  }
 
   Future<void> _startHelp() async {
     final rehearsed = await showDialog<bool>(

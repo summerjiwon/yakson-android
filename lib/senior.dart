@@ -31,6 +31,7 @@ class SeniorHome extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final today = plan.now;
+    final doses = plan.today;
     final next = plan.next;
     final isOpen = plan.active?.id == next.id;
     final notice = banner;
@@ -67,9 +68,9 @@ class SeniorHome extends StatelessWidget {
             children: [
               Text('오늘 먹을 약', style: type(20, w: FontWeight.w800)),
               const SizedBox(height: 12),
-              for (final dose in plan.today)
+              for (final dose in doses)
                 Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
+                  padding: EdgeInsets.only(bottom: dose == doses.last ? 0 : 12),
                   child: DoseRow(
                     dose: dose,
                     log: plan.records[dose.id],
@@ -314,7 +315,11 @@ class DoseRow extends StatelessWidget {
           radius: 22,
           backgroundColor: color,
           child: record != null
-              ? const Icon(Icons.check, color: YaksonColor.brandStrong)
+              ? figmaIcon(
+                  'saved_imgiconcheck',
+                  22,
+                  color: YaksonColor.brandStrong,
+                )
               : Text(
                   '${dose.slot.index + 1}',
                   textScaler: TextScaler.noScaling,
@@ -539,7 +544,7 @@ class DoseConfirm extends StatelessWidget {
                 style: FilledButton.styleFrom(
                   backgroundColor: YaksonColor.brand,
                   foregroundColor: YaksonColor.onColor,
-                  minimumSize: Size(56, math.max(280, limits.maxHeight - 282)),
+                  minimumSize: Size(56, math.max(280, limits.maxHeight - 322)),
                   padding: const EdgeInsets.all(24),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(36),
