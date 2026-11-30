@@ -1,0 +1,127 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_svg/flutter_svg.dart';
+
+abstract final class YaksonColor {
+  static const canvas = Color(0xFFF2F4F6);
+  static const surface = Color(0xFFFFFFFF);
+  static const neutral = canvas;
+  static const line = Color(0xFFE5E8EB);
+  static const muted = Color(0xFFB0B8C1);
+  static const brand = Color(0xFF0B8A5B);
+  static const brandSubtle = Color(0xFFE6F6EF);
+  static const brandMuted = Color(0xFF9ED9BF);
+  static const brandStrong = Color(0xFF076B46);
+  static const danger = Color(0xFFD92D2D);
+  static const dangerText = Color(0xFFC4271F);
+  static const dangerSubtle = Color(0xFFFDECEC);
+  static const warning = Color(0xFFE08A00);
+  static const warningText = Color(0xFF8A5200);
+  static const warningSubtle = Color(0xFFFFF4E0);
+  static const primary = Color(0xFF191F28);
+  static const body = Color(0xFF333D4B);
+  static const secondary = Color(0xFF4E5968);
+  static const tertiary = Color(0xFF6B7684);
+  static const onColor = surface;
+}
+
+TextStyle type(
+  double size, {
+  FontWeight w = FontWeight.w500,
+  Color c = YaksonColor.primary,
+  double height = 1.25,
+}) => TextStyle(
+  fontFamily: 'Inter',
+  fontFamilyFallback: const ['Noto Sans KR'],
+  fontSize: size,
+  fontWeight: w,
+  color: c,
+  letterSpacing: size * -.02,
+  height: height,
+);
+
+Widget figmaIcon(String file, double size, {Color? color}) => SvgPicture.asset(
+  'assets/figma/$file.svg',
+  width: size,
+  height: size,
+  excludeFromSemantics: true,
+  colorFilter: color == null ? null : ColorFilter.mode(color, BlendMode.srcIn),
+);
+
+class CardSurface extends StatelessWidget {
+  const CardSurface({
+    super.key,
+    required this.child,
+    this.color = YaksonColor.surface,
+    this.radius = 32,
+    this.padding = const EdgeInsets.all(24),
+  });
+
+  final Widget child;
+  final Color color;
+  final double radius;
+  final EdgeInsets padding;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(radius),
+    ),
+    child: Padding(padding: padding, child: child),
+  );
+}
+
+class YaksonButton extends StatelessWidget {
+  const YaksonButton(
+    this.label, {
+    super.key,
+    required this.onPressed,
+    this.icon,
+    this.minHeight = 72,
+    this.background = YaksonColor.brandStrong,
+    this.foreground = YaksonColor.onColor,
+    this.radius = 22,
+    this.size = 22,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final Widget? icon;
+  final double minHeight;
+  final Color background;
+  final Color foreground;
+  final double radius;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) => FilledButton(
+    onPressed: onPressed,
+    style: FilledButton.styleFrom(
+      backgroundColor: background,
+      foregroundColor: foreground,
+      minimumSize: Size(56, minHeight),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(radius),
+      ),
+    ),
+    child: Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 10,
+      runSpacing: 4,
+      children: [
+        ?icon,
+        Text(
+          label,
+          textAlign: TextAlign.center,
+          style: type(
+            size,
+            w: FontWeight.w800,
+            c: onPressed == null ? YaksonColor.secondary : foreground,
+          ),
+        ),
+      ],
+    ),
+  );
+}
