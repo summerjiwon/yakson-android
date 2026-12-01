@@ -51,19 +51,23 @@ class _Home extends StatefulWidget {
   State<_Home> createState() => _HomeState();
 }
 
+enum _LoadIssue { unavailable, corrupted }
+
 class _HomeState extends State<_Home> {
   static const _storageKey = 'yakson.demo.dose_logs.v1';
+  static const _displayNameKey = 'yakson.demo.display_name';
   final _prefs = SharedPreferencesAsync();
   final _saved = <String, DoseLog>{};
   late final StreamSubscription<Uri> _links;
   bool _loaded = false;
-  bool _loadFailed = false;
+  _LoadIssue? _loadIssue;
   bool _saving = false;
   bool _family = false;
   int _tab = 0;
   int _previewHour = 8;
   int _previewMinute = 12;
   String _guardian = '딸';
+  String _displayName = '';
   Dose? _confirm;
   DoseMethod _method = DoseMethod.button;
   BannerData? _banner;
@@ -112,31 +116,94 @@ class _HomeState extends State<_Home> {
   }
 
   Future<void> _load() async {
+    if (_loadIssue != null) setState(() => _loadIssue = null);
     try {
-      final raw = await _prefs.getString(_storageKey);
-      final loaded = <String, DoseLog>{};
-      if (raw != null) {
-        final rows = jsonDecode(raw) as Map<String, dynamic>;
-        for (final row in rows.entries) {
-          final value = row.value as Map<String, dynamic>;
-          loaded[row.key] = DoseLog(
-            DateTime.parse(value['at'] as String),
-            DoseMethod.values.byName(value['method'] as String),
-          );
-        }
-      }
+      final values = await _prefs.getAll(
+        allowList: {_storageKey, _displayNameKey},
+      );
+      final loaded = _decodeLogs(values[_storageKey]);
+      final name = values[_displayNameKey];
       if (!mounted) return;
       setState(() {
         _saved
           ..clear()
           ..addAll(loaded);
         _loaded = true;
-        _loadFailed = false;
+        _displayName = name is String ? name.trim() : '';
       });
       _receivePending();
-    } on Object {
-      if (mounted) setState(() => _loadFailed = true);
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loadIssue = error is FormatException
+            ? _LoadIssue.corrupted
+            : _LoadIssue.unavailable;
+      });
     }
+  }
+
+  Map<String, DoseLog> _decodeLogs(Object? raw) {
+    if (raw == null) return {};
+    if (raw is! String) throw const FormatException('Invalid log storage type');
+    final rows = jsonDecode(raw);
+    if (rows is! Map<String, dynamic>) {
+      throw const FormatException('Invalid log collection');
+    }
+
+    final logs = <String, DoseLog>{};
+    final methods = DoseMethod.values.asNameMap();
+    for (final row in rows.entries) {
+      if (row.value case {
+        'at': final String at,
+        'method': final String method,
+      }) {
+        final timestamp = DateTime.tryParse(at);
+        final source = methods[method];
+        if (timestamp != null && source != null) {
+          logs[row.key] = DoseLog(timestamp, source);
+          continue;
+        }
+      }
+      throw const FormatException('Invalid dose log');
+    }
+    return logs;
+  }
+
+  Future<void> _resetCorruptLogs() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('체험 복약 기록을 초기화할까요?'),
+        content: const Text('이 기기에 저장된 체험 복약 기록이 삭제돼요.'),
+        actions: [
+          YaksonButton(
+            '취소',
+            minHeight: 56,
+            background: YaksonColor.neutral,
+            foreground: YaksonColor.primary,
+            onPressed: () => Navigator.pop(context),
+          ),
+          YaksonButton(
+            '기록 초기화',
+            minHeight: 56,
+            onPressed: () => Navigator.pop(context, true),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+
+    setState(() => _loadIssue = null);
+    try {
+      await _prefs.remove(_storageKey);
+    } on Object {
+      if (!mounted) return;
+      setState(() => _loadIssue = _LoadIssue.corrupted);
+      _notice('기록을 초기화할 수 없어요. 다시 시도해 주세요.');
+      return;
+    }
+    if (mounted) await _load();
   }
 
   void _receivePending() {
@@ -256,7 +323,7 @@ class _HomeState extends State<_Home> {
   }
 
   Future<void> _settings() async {
-    await showModalBottomSheet<void>(
+    final editName = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
@@ -268,7 +335,15 @@ class _HomeState extends State<_Home> {
             children: [
               Text('체험 설정', style: type(28, w: FontWeight.w800)),
               const SizedBox(height: 12),
-              Text('예시 일정과 보호자 호칭을 바꿀 수 있어요.', style: type(18)),
+              Text('표시 이름, 예시 시간, 보호자 호칭을 바꿀 수 있어요.', style: type(18)),
+              const SizedBox(height: 12),
+              YaksonButton(
+                '표시 이름·호칭 바꾸기',
+                minHeight: 56,
+                background: YaksonColor.neutral,
+                foreground: YaksonColor.primary,
+                onPressed: () => Navigator.pop(context, true),
+              ),
               const SizedBox(height: 16),
               for (final entry in [
                 (8, 12, '오전 8:12'),
@@ -309,6 +384,50 @@ class _HomeState extends State<_Home> {
         ),
       ),
     );
+    if (mounted && editName == true) await _editDisplayName();
+  }
+
+  Future<void> _editDisplayName() async {
+    var draft = _displayName;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('표시 이름·호칭'),
+        content: TextFormField(
+          initialValue: draft,
+          maxLength: 20,
+          textCapitalization: TextCapitalization.words,
+          onChanged: (value) => draft = value,
+          decoration: const InputDecoration(
+            labelText: '이름 또는 호칭',
+            helperText: '비워두면 기본 호칭을 사용해요.',
+            helperMaxLines: 2,
+          ),
+        ),
+        actions: [
+          YaksonButton(
+            '취소',
+            minHeight: 56,
+            background: YaksonColor.neutral,
+            foreground: YaksonColor.primary,
+            onPressed: () => Navigator.pop(context),
+          ),
+          YaksonButton(
+            '저장',
+            minHeight: 56,
+            onPressed: () => Navigator.pop(context, draft.trim()),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || name == null) return;
+    try {
+      await _prefs.setString(_displayNameKey, name);
+      if (mounted) setState(() => _displayName = name);
+    } on Object {
+      if (mounted) _notice('표시 이름을 저장할 수 없어요. 다시 시도해 주세요.');
+    }
   }
 
   @override
@@ -320,11 +439,38 @@ class _HomeState extends State<_Home> {
   @override
   Widget build(BuildContext context) {
     if (!_loaded) {
+      final issue = _loadIssue;
       return Scaffold(
-        body: Center(
-          child: _loadFailed
-              ? YaksonButton('저장 기록 다시 불러오기', onPressed: _load)
-              : const CircularProgressIndicator(),
+        body: SafeArea(
+          child: Center(
+            child: issue == null
+                ? const CircularProgressIndicator()
+                : SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          issue == _LoadIssue.corrupted
+                              ? '체험 복약 기록이 손상됐어요.'
+                              : '체험 복약 기록을 불러올 수 없어요.',
+                          style: type(22, w: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 16),
+                        YaksonButton('다시 불러오기', onPressed: _load),
+                        if (issue == _LoadIssue.corrupted) ...[
+                          const SizedBox(height: 12),
+                          YaksonButton(
+                            '체험 기록 초기화',
+                            background: YaksonColor.surface,
+                            foreground: YaksonColor.dangerText,
+                            onPressed: _resetCorruptLogs,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+          ),
         ),
       );
     }
@@ -374,6 +520,9 @@ class _HomeState extends State<_Home> {
                         ? _Family(
                             plan: _plan,
                             guardian: _guardian,
+                            displayName: _displayName.isEmpty
+                                ? '엄마'
+                                : _displayName,
                             onSettings: _settings,
                           )
                         : _tab == 0
@@ -381,6 +530,9 @@ class _HomeState extends State<_Home> {
                             plan: _plan,
                             banner: _banner,
                             guardian: _guardian,
+                            displayName: _displayName.isEmpty
+                                ? '어머님'
+                                : _displayName,
                             onConfirm: _open,
                             onCall: () => _notice(
                               '$_guardian에게 전화하는 기능은 체험판에서 연결되지 않아요.',
@@ -498,11 +650,13 @@ class _Family extends StatelessWidget {
   const _Family({
     required this.plan,
     required this.guardian,
+    required this.displayName,
     required this.onSettings,
   });
 
   final DosePlan plan;
   final String guardian;
+  final String displayName;
   final VoidCallback onSettings;
 
   @override
@@ -516,7 +670,10 @@ class _Family extends StatelessWidget {
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 12, 12, 20),
-          child: Text('엄마 · 가족 화면', style: type(24, w: FontWeight.w800)),
+          child: Text(
+            '$displayName · 가족 화면',
+            style: type(24, w: FontWeight.w800),
+          ),
         ),
         CardSurface(
           child: Column(
@@ -541,6 +698,8 @@ class _Family extends StatelessWidget {
                           decoration: BoxDecoration(
                             color: plan.records.containsKey(dose.id)
                                 ? YaksonColor.brand
+                                : plan.isMissed(dose)
+                                ? YaksonColor.warning
                                 : YaksonColor.line,
                             borderRadius: BorderRadius.circular(8),
                           ),
@@ -554,7 +713,7 @@ class _Family extends StatelessWidget {
               for (final dose in doses)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
-                  child: DoseRow(dose: dose, log: plan.records[dose.id]),
+                  child: DoseRow(dose: dose, plan: plan),
                 ),
             ],
           ),
@@ -599,12 +758,18 @@ class _HelpDialogState extends State<_HelpDialog> {
     super.initState();
     _timer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_remaining == 1) {
-        _timer.cancel();
-        Navigator.of(context).pop(true);
+        _close(true);
       } else {
         setState(() => _remaining--);
       }
     });
+  }
+
+  void _close(bool completed) {
+    _timer.cancel();
+    if (ModalRoute.of(context)?.isCurrent == true) {
+      Navigator.of(context).pop(completed);
+    }
   }
 
   @override
@@ -614,43 +779,48 @@ class _HelpDialogState extends State<_HelpDialog> {
   }
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    backgroundColor: YaksonColor.dangerText,
-    scrollable: true,
-    title: Text(
-      '긴급 요청 연습',
-      style: type(28, w: FontWeight.w800, c: YaksonColor.onColor),
-    ),
-    content: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          liveRegion: true,
-          child: Text(
-            '$_remaining초',
-            textAlign: TextAlign.center,
-            style: type(56, w: FontWeight.w800, c: YaksonColor.onColor),
+  Widget build(BuildContext context) => PopScope<bool>(
+    onPopInvokedWithResult: (didPop, _) {
+      if (didPop) _timer.cancel();
+    },
+    child: AlertDialog(
+      backgroundColor: YaksonColor.dangerText,
+      scrollable: true,
+      title: Text(
+        '긴급 요청 연습',
+        style: type(28, w: FontWeight.w800, c: YaksonColor.onColor),
+      ),
+      content: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              '$_remaining초',
+              textAlign: TextAlign.center,
+              style: type(56, w: FontWeight.w800, c: YaksonColor.onColor),
+            ),
           ),
-        ),
-        Text(
-          '체험판에서는 실제 연락이 전송되지 않아요.',
-          style: type(18, c: YaksonColor.onColor),
-        ),
-        const SizedBox(height: 16),
-        YaksonButton(
-          '취소',
-          onPressed: () => Navigator.pop(context, false),
-          background: YaksonColor.surface,
-          foreground: YaksonColor.dangerText,
-        ),
-        const SizedBox(height: 8),
-        YaksonButton(
-          '연습 완료',
-          onPressed: () => Navigator.pop(context, true),
-          minHeight: 56,
-          background: YaksonColor.dangerText,
-        ),
-      ],
+          Text(
+            '체험판에서는 실제 연락이 전송되지 않아요.',
+            style: type(18, c: YaksonColor.onColor),
+          ),
+          const SizedBox(height: 16),
+          YaksonButton(
+            '취소',
+            onPressed: () => _close(false),
+            background: YaksonColor.surface,
+            foreground: YaksonColor.dangerText,
+          ),
+          const SizedBox(height: 8),
+          YaksonButton(
+            '연습 완료',
+            onPressed: () => _close(true),
+            minHeight: 56,
+            background: YaksonColor.dangerText,
+          ),
+        ],
+      ),
     ),
   );
 }

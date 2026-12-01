@@ -56,6 +56,9 @@ class DosePlan {
 
   List<Dose> get today => _on(0);
 
+  bool isMissed(Dose dose) =>
+      now.isAfter(dose.end) && !records.containsKey(dose.id);
+
   Dose? get active {
     final open = [
       ..._on(-1),

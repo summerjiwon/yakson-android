@@ -1,0 +1,31 @@
+name: Shared Flutter files
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Compare shared files with the other platform
+        shell: bash
+        run: |
+          case "$GITHUB_REPOSITORY" in
+            summerjiwon/yakson-android) peer=summerjiwon/yakson-ios ;;
+            summerjiwon/yakson-ios) peer=summerjiwon/yakson-android ;;
+            *) echo "::error::Unexpected repository: $GITHUB_REPOSITORY"; exit 1 ;;
+          esac
+          shared=(lib test assets pubspec.yaml pubspec.lock .github/workflows/shared-code.yml)
+          git fetch --no-tags --depth=1 "https://github.com/$peer.git" refs/heads/main
+          if ! git diff --exit-code --name-status "$GITHUB_SHA" FETCH_HEAD -- "${shared[@]}"; then
+            echo "::error::Shared files differ from $peer main. Push the same changes to both repositories, then rerun this check."
+            exit 1
+          fi

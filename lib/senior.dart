@@ -19,6 +19,7 @@ class SeniorHome extends StatelessWidget {
     required this.onCall,
     required this.onHelp,
     required this.guardian,
+    required this.displayName,
   });
 
   final DosePlan plan;
@@ -27,10 +28,12 @@ class SeniorHome extends StatelessWidget {
   final VoidCallback onCall;
   final VoidCallback onHelp;
   final String guardian;
+  final String displayName;
 
   @override
   Widget build(BuildContext context) {
     final today = plan.now;
+    final greeting = today.hour < 12 ? '좋은 아침이에요' : '안녕하세요';
     final doses = plan.today;
     final next = plan.next;
     final isOpen = plan.active?.id == next.id;
@@ -47,7 +50,10 @@ class SeniorHome extends StatelessWidget {
                 '${today.month}월 ${today.day}일 ${_weekdays[today.weekday - 1]}요일',
                 style: type(18, c: YaksonColor.secondary),
               ),
-              Text('어머님, 좋은 아침이에요', style: type(28, w: FontWeight.w800)),
+              Text(
+                '$displayName, $greeting',
+                style: type(28, w: FontWeight.w800),
+              ),
             ],
           ),
         ),
@@ -73,7 +79,7 @@ class SeniorHome extends StatelessWidget {
                   padding: EdgeInsets.only(bottom: dose == doses.last ? 0 : 12),
                   child: DoseRow(
                     dose: dose,
-                    log: plan.records[dose.id],
+                    plan: plan,
                     isNext: dose.id == next.id,
                   ),
                 ),
@@ -290,25 +296,35 @@ class DoseRow extends StatelessWidget {
   const DoseRow({
     super.key,
     required this.dose,
-    required this.log,
+    required this.plan,
     this.isNext = false,
   });
 
   final Dose dose;
-  final DoseLog? log;
+  final DosePlan plan;
   final bool isNext;
 
   @override
   Widget build(BuildContext context) {
-    final record = log;
-    final color = record != null
-        ? YaksonColor.brandSubtle
-        : isNext
-        ? YaksonColor.brand
-        : YaksonColor.neutral;
-    final status = record == null
-        ? clockText(dose.due)
-        : '${clockText(record.at)} 먹음';
+    final record = plan.records[dose.id];
+    final missed = plan.isMissed(dose);
+    final (color, status, statusColor) = switch ((record, missed, isNext)) {
+      (final DoseLog taken, _, _) => (
+        YaksonColor.brandSubtle,
+        '${clockText(taken.at)} 먹음',
+        YaksonColor.brandStrong,
+      ),
+      (_, true, _) => (
+        YaksonColor.warningSubtle,
+        '놓침 · ${clockText(dose.due)}',
+        YaksonColor.warningText,
+      ),
+      (_, _, final next) => (
+        next ? YaksonColor.brand : YaksonColor.neutral,
+        clockText(dose.due),
+        YaksonColor.secondary,
+      ),
+    };
     return Row(
       children: [
         CircleAvatar(
@@ -341,13 +357,7 @@ class DoseRow extends StatelessWidget {
               Text('${dose.slot.label} 약', style: type(20, w: FontWeight.w700)),
               Text(
                 status,
-                style: type(
-                  18,
-                  w: FontWeight.w700,
-                  c: record != null
-                      ? YaksonColor.brandStrong
-                      : YaksonColor.secondary,
-                ),
+                style: type(18, w: FontWeight.w700, c: statusColor),
               ),
             ],
           ),

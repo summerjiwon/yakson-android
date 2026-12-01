@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:yakson_care/main.dart';
@@ -99,6 +100,114 @@ void main() {
     await tester.tap(find.text('취소'));
     await tester.pumpAndSettle();
     expect(find.text('긴급 요청 연습'), findsNothing);
+  });
+
+  for (final action in ['취소', '연습 완료', '뒤로']) {
+    testWidgets('$action closes the dialog just before timeout', (
+      tester,
+    ) async {
+      await tester.pumpWidget(const YaksonApp(links: Stream.empty()));
+      await tester.pumpAndSettle();
+      final help = find.text('도와주세요');
+      await tester.scrollUntilVisible(help, 160);
+      final gesture = await tester.startGesture(tester.getCenter(help));
+      await tester.pump(const Duration(seconds: 3));
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 4700));
+      expect(find.text('1초'), findsOneWidget);
+
+      if (action == '뒤로') {
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tap(find.text(action));
+      }
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+
+      expect(find.text('약손케어 체험판'), findsOneWidget);
+      expect(find.text('긴급 요청 연습'), findsNothing);
+      expect(tester.takeException(), isNull);
+      expect(
+        find.text('긴급 요청 연습이 끝났어요. 발신이나 메시지 전송은 없었어요.'),
+        action == '연습 완료' ? findsOneWidget : findsNothing,
+      );
+    });
+  }
+
+  testWidgets('both screens mark an expired, unrecorded dose as missed', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const YaksonApp(links: Stream.empty()));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('놓침'), findsNothing);
+    await tester.tap(find.text('내 약통'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('체험 설정'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('오후 12:00'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('홈'));
+    await tester.pumpAndSettle();
+    expect(find.text('놓침 · 8:30'), findsOneWidget);
+    await tester.tap(find.text('가족 화면'));
+    await tester.pumpAndSettle();
+    expect(find.text('놓침 · 8:30'), findsOneWidget);
+  });
+
+  testWidgets(
+    'corruption recovery requires confirmation and preserves settings',
+    (tester) async {
+      const recordKey = 'yakson.demo.dose_logs.v1';
+      const displayNameKey = 'yakson.demo.display_name';
+      final prefs = SharedPreferencesAsync();
+      await prefs.setString(recordKey, '{invalid');
+      await prefs.setString(displayNameKey, '보라님');
+      await tester.pumpWidget(const YaksonApp(links: Stream.empty()));
+      await tester.pumpAndSettle();
+      expect(find.text('체험 복약 기록이 손상됐어요.'), findsOneWidget);
+
+      await tester.tap(find.text('체험 기록 초기화'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('취소'));
+      await tester.pumpAndSettle();
+      expect(await prefs.getString(recordKey), '{invalid');
+
+      await tester.tap(find.text('체험 기록 초기화'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('기록 초기화'));
+      await tester.pumpAndSettle();
+      expect(await prefs.getString(recordKey), isNull);
+      expect(find.text('보라님, 좋은 아침이에요'), findsOneWidget);
+    },
+  );
+
+  testWidgets('changing the display name updates both screens after restart', (
+    tester,
+  ) async {
+    const app = YaksonApp(links: Stream.empty());
+    await tester.pumpWidget(app);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('내 약통'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('체험 설정'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('표시 이름·호칭 바꾸기'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '  보라님  ');
+    await tester.tap(find.text('저장'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('홈'));
+    await tester.pumpAndSettle();
+    expect(find.text('보라님, 좋은 아침이에요'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(app);
+    await tester.pumpAndSettle();
+    expect(find.text('보라님, 좋은 아침이에요'), findsOneWidget);
+    await tester.tap(find.text('가족 화면'));
+    await tester.pumpAndSettle();
+    expect(find.text('보라님 · 가족 화면'), findsOneWidget);
   });
 
   testWidgets('the demo-tag button returns from the reader to confirmation', (

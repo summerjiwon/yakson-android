@@ -36,6 +36,13 @@ void main() {
     expect(result.dose?.slot, DoseSlot.evening);
   });
 
+  test('only an unrecorded dose past the end of its window is missed', () {
+    final afterEnd = morning.end.add(const Duration(milliseconds: 1));
+    expect(DosePlan(morning.end, {}).isMissed(morning), isFalse);
+    expect(DosePlan(afterEnd, {}).isMissed(morning), isTrue);
+    expect(DosePlan(afterEnd, {morning.id: log}).isMissed(morning), isFalse);
+  });
+
   test('unregistered and malformed links never select a dose', () {
     final plan = DosePlan(log.at, {});
     for (final invalid in [
