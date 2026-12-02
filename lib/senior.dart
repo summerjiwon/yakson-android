@@ -1,7 +1,11 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import 'dose.dart';
 import 'tokens.dart';
+
+const _weekdays = ['월', '화', '수', '목', '금', '토', '일'];
 
 class SeniorHome extends StatelessWidget {
   const SeniorHome({
@@ -16,6 +20,7 @@ class SeniorHome extends StatelessWidget {
     required this.onGuardian,
     required this.onEmergency,
     required this.onRecord,
+    this.recordedMedicine,
   });
 
   final DateTime now;
@@ -28,6 +33,7 @@ class SeniorHome extends StatelessWidget {
   final VoidCallback onGuardian;
   final VoidCallback onEmergency;
   final ValueChanged<List<Dose>> onRecord;
+  final String? recordedMedicine;
 
   @override
   Widget build(BuildContext context) {
@@ -36,134 +42,257 @@ class SeniorHome extends StatelessWidget {
         ? const <Dose>[]
         : upcoming.where((dose) => dose.due == next.due).toList();
     final recordable = group.where((dose) => dose.canRecord(now)).toList();
-    final suffix = next == null || calendarDay(next.due) == calendarDay(now)
-        ? ''
-        : next.due.isBefore(calendarDay(now))
-        ? '어제 '
-        : '내일 ';
-    const weekdays = ['월', '화', '수', '목', '금', '토', '일'];
+    final recorded = recordedMedicine;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 20, 12, 16),
+      padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 18),
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                '${now.month}월 ${now.day}일 ${weekdays[now.weekday - 1]}요일',
+                '${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일',
                 style: type(18, c: YaksonColor.secondary),
               ),
               Text(
                 '$name, ${now.hour < 12 ? '좋은 아침이에요' : '안녕하세요'}',
-                style: type(30, w: FontWeight.w800),
+                style: type(28, w: FontWeight.w800),
               ),
             ],
           ),
         ),
-        CardSurface(
-          color: YaksonColor.brandSubtle,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (next == null) ...[
-                Text(
-                  hasMedicine ? '예정된 약이 없어요' : '등록한 약이 없어요',
-                  style: type(28, w: FontWeight.w800),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '약 이름과 복용 시간을 등록하면 여기에 보여요.',
-                  style: type(18, c: YaksonColor.body),
-                ),
-                const SizedBox(height: 16),
-                YaksonButton('약 등록하기', onPressed: onAdd),
-              ] else ...[
-                Text(
-                  next.canRecord(now) ? '기록할 수 있는 약' : '다음 약',
-                  style: type(
-                    20,
-                    w: FontWeight.w800,
-                    c: YaksonColor.brandStrong,
+        if (recorded != null) ...[
+          Semantics(
+            liveRegion: true,
+            child: CardSurface(
+              radius: 22,
+              padding: const EdgeInsets.all(20),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 18,
+                    backgroundColor: YaksonColor.brand,
+                    child: figmaIcon('saved_imgiconcheck', 22),
                   ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  '$suffix${clockText(next.due)}',
-                  style: type(44, w: FontWeight.w800),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  group.map((dose) => dose.name).join(' · '),
-                  style: type(22),
-                ),
-                if (recordable.isNotEmpty) ...[
-                  const SizedBox(height: 16),
-                  YaksonButton(
-                    '약 먹었어요',
-                    onPressed: () => onRecord(recordable),
-                    icon: figmaIcon('home_imgicon', 24),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      '$recorded 기록했어요',
+                      style: type(18, w: FontWeight.w800),
+                    ),
                   ),
                 ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        _NextCard(
+          now: now,
+          doses: group,
+          hasMedicine: hasMedicine,
+          action: next == null
+              ? onAdd
+              : recordable.isEmpty
+              ? null
+              : () => onRecord(recordable),
+        ),
+        const SizedBox(height: 12),
+        CardSurface(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 182),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('오늘 먹을 약', style: type(20, w: FontWeight.w800)),
+                const SizedBox(height: 12),
+                if (today.isEmpty)
+                  Text(
+                    '오늘 등록된 복약 일정이 없어요.',
+                    style: type(18, c: YaksonColor.secondary),
+                  )
+                else
+                  for (final (index, dose) in today.indexed)
+                    Padding(
+                      padding: EdgeInsets.only(
+                        bottom: index + 1 == today.length ? 0 : 12,
+                      ),
+                      child: DoseRow(
+                        dose: dose,
+                        now: now,
+                        index: index + 1,
+                        isNext: recordable.any((next) => next.key == dose.key),
+                        onRecord: dose.canRecord(now)
+                            ? () => onRecord([dose])
+                            : null,
+                      ),
+                    ),
               ],
-            ],
+            ),
           ),
         ),
         const SizedBox(height: 12),
         LayoutBuilder(
-          builder: (context, size) {
+          builder: (context, limits) {
             final stacked =
-                size.maxWidth < 320 ||
-                MediaQuery.textScalerOf(context).scale(20) > 30;
-            final guardian = YaksonButton(
+                MediaQuery.textScalerOf(context).scale(22) >
+                limits.maxWidth / 13;
+            final call = YaksonButton(
               guardianLabel,
               onPressed: onGuardian,
               background: YaksonColor.surface,
               foreground: YaksonColor.primary,
-              size: 20,
             );
-            final emergency = YaksonButton(
-              '도와주세요\n119 전화',
+            final help = YaksonButton(
+              '도와주세요',
+              subtitle: '119 전화',
               onPressed: onEmergency,
               background: YaksonColor.dangerSubtle,
               foreground: YaksonColor.dangerText,
-              size: 20,
             );
             return stacked
                 ? Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [guardian, const SizedBox(height: 10), emergency],
+                    children: [call, const SizedBox(height: 12), help],
                   )
                 : Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: guardian),
-                      const SizedBox(width: 10),
-                      Expanded(child: emergency),
+                      Expanded(child: call),
+                      const SizedBox(width: 12),
+                      Expanded(child: help),
                     ],
                   );
           },
         ),
-        const SizedBox(height: 12),
-        if (today.isNotEmpty)
-          CardSurface(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('오늘 먹을 약', style: type(22, w: FontWeight.w800)),
-                const SizedBox(height: 8),
-                for (final dose in today)
-                  DoseRow(
-                    dose: dose,
-                    now: now,
-                    onRecord: dose.canRecord(now)
-                        ? () => onRecord([dose])
-                        : null,
+      ],
+    );
+  }
+}
+
+class _NextCard extends StatelessWidget {
+  const _NextCard({
+    required this.now,
+    required this.doses,
+    required this.hasMedicine,
+    required this.action,
+  });
+
+  final DateTime now;
+  final List<Dose> doses;
+  final bool hasMedicine;
+  final VoidCallback? action;
+
+  @override
+  Widget build(BuildContext context) {
+    final dose = doses.firstOrNull;
+    final minutes = dose == null
+        ? 0
+        : math.max(0, (dose.due.difference(now).inSeconds / 60).ceil());
+    final largeText = MediaQuery.textScalerOf(context).scale(24) > 30;
+    final label = dose == null || minutes > 0 && action != null
+        ? '다음 약까지'
+        : action != null
+        ? '지금은 복약 시간'
+        : '다음 약';
+    final dayLabel = dose == null || calendarDay(dose.due) == calendarDay(now)
+        ? ''
+        : dose.due.isBefore(calendarDay(now))
+        ? '어제 '
+        : '내일 ';
+    final names = doses.map((item) => item.name).join(' · ');
+    final countDown = dose != null && minutes > 0 && action != null;
+    final face = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(24, 24, 24, 12),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: type(20, w: FontWeight.w800, c: YaksonColor.brandStrong),
+              ),
+              const SizedBox(height: 4),
+              if (dose == null)
+                Text('—', style: type(76, w: FontWeight.w800, height: 1.06))
+              else if (countDown)
+                Text.rich(
+                  TextSpan(
+                    children: [
+                      TextSpan(
+                        text: '$minutes',
+                        style: type(76, w: FontWeight.w800, height: 1.06),
+                      ),
+                      TextSpan(
+                        text: '분',
+                        style: type(36, w: FontWeight.w800),
+                      ),
+                    ],
                   ),
-              ],
+                )
+              else
+                Text(
+                  '$dayLabel${clockText(dose.due)}',
+                  style: type(
+                    largeText ? 44 : 60,
+                    w: FontWeight.w800,
+                    height: 1.08,
+                  ),
+                ),
+              const SizedBox(height: 6),
+              Text(
+                dose == null
+                    ? (hasMedicine ? '예정된 약이 없어요' : '등록한 약이 없어요')
+                    : names,
+                style: type(22, c: YaksonColor.body),
+              ),
+            ],
+          ),
+        ),
+        if (action != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: YaksonColor.brand,
+                borderRadius: BorderRadius.circular(24),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 18,
+                ),
+                child: Wrap(
+                  alignment: WrapAlignment.center,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 12,
+                  runSpacing: 4,
+                  children: [
+                    if (dose != null) figmaIcon('home_imgicon', 36),
+                    Text(
+                      dose == null ? '약 등록하기' : '약 먹었어요',
+                      textAlign: TextAlign.center,
+                      style: type(
+                        32,
+                        w: FontWeight.w800,
+                        c: YaksonColor.onColor,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
           ),
       ],
+    );
+    return Material(
+      color: YaksonColor.brandSubtle,
+      borderRadius: BorderRadius.circular(32),
+      clipBehavior: Clip.antiAlias,
+      child: action == null ? face : InkWell(onTap: action, child: face),
     );
   }
 }
@@ -173,74 +302,101 @@ class DoseRow extends StatelessWidget {
     super.key,
     required this.dose,
     required this.now,
+    required this.index,
+    this.isNext = false,
     this.onRecord,
   });
 
   final Dose dose;
   final DateTime now;
+  final int index;
+  final bool isNext;
   final VoidCallback? onRecord;
 
   @override
   Widget build(BuildContext context) {
-    final (label, color, background) = switch (dose.status(now)) {
+    final taken = dose.takenAt;
+    final status = dose.status(now);
+    final (background, label, statusColor) = switch (status) {
       DoseStatus.taken => (
-        '먹음',
-        YaksonColor.brandStrong,
         YaksonColor.brandSubtle,
+        '${_shortTime(taken!)} 먹음',
+        YaksonColor.brandStrong,
       ),
       DoseStatus.missed => (
-        '놓침',
-        YaksonColor.warningText,
         YaksonColor.warningSubtle,
+        '놓침 · ${_shortTime(dose.due)}',
+        YaksonColor.warningText,
       ),
       DoseStatus.scheduled => (
-        '예정',
+        isNext ? YaksonColor.brand : YaksonColor.neutral,
+        _shortTime(dose.due),
         YaksonColor.secondary,
-        YaksonColor.neutral,
       ),
     };
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
+    final content = Row(
+      children: [
+        CircleAvatar(
+          radius: 22,
+          backgroundColor: background,
+          child: taken != null
+              ? figmaIcon(
+                  'saved_imgiconcheck',
+                  22,
+                  color: YaksonColor.brandStrong,
+                )
+              : Text(
+                  '$index',
+                  textScaler: TextScaler.noScaling,
+                  style: type(
+                    index < 100 ? 18 : 14,
+                    c: isNext ? YaksonColor.onColor : statusColor,
+                    w: FontWeight.w800,
+                  ),
+                ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 8,
-            runSpacing: 6,
+            runSpacing: 4,
             children: [
               Text(dose.name, style: type(20, w: FontWeight.w700)),
-              CardSurface(
-                color: background,
-                radius: 14,
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 11,
-                  vertical: 6,
-                ),
+              Semantics(
+                label: status == DoseStatus.scheduled ? '예정 $label' : null,
+                excludeSemantics: status == DoseStatus.scheduled,
                 child: Text(
                   label,
-                  style: type(18, c: color, w: FontWeight.w700),
+                  style: type(18, w: FontWeight.w700, c: statusColor),
                 ),
               ),
             ],
           ),
-          Text(clockText(dose.due), style: type(18, c: YaksonColor.secondary)),
-          if (onRecord != null) ...[
-            const SizedBox(height: 8),
-            YaksonButton(
-              '${dose.name} 기록',
-              minHeight: 56,
-              size: 18,
-              background: YaksonColor.brandSubtle,
-              foreground: YaksonColor.brandStrong,
-              onPressed: onRecord,
-            ),
-          ],
-        ],
-      ),
+        ),
+      ],
     );
+    return onRecord == null
+        ? content
+        : Semantics(
+            button: true,
+            hint: '복약 기록을 열어요.',
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                onTap: onRecord,
+                borderRadius: BorderRadius.circular(12),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 56),
+                  child: content,
+                ),
+              ),
+            ),
+          );
   }
+
+  String _shortTime(DateTime time) => clockText(time).substring(3);
 }
 
 class MedicineList extends StatelessWidget {
@@ -250,12 +406,14 @@ class MedicineList extends StatelessWidget {
     required this.onAdd,
     required this.onEdit,
     required this.onStop,
+    required this.onSettings,
   });
 
   final List<Medicine> medicines;
   final VoidCallback onAdd;
   final ValueChanged<Medicine> onEdit;
   final ValueChanged<Medicine> onStop;
+  final VoidCallback onSettings;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -266,6 +424,15 @@ class MedicineList extends StatelessWidget {
         child: Text('내 약', style: type(32, w: FontWeight.w800)),
       ),
       YaksonButton('약 등록하기', onPressed: onAdd),
+      const SizedBox(height: 12),
+      YaksonButton(
+        '설정',
+        onPressed: onSettings,
+        minHeight: 56,
+        size: 18,
+        background: YaksonColor.surface,
+        foreground: YaksonColor.primary,
+      ),
       const SizedBox(height: 12),
       if (medicines.isEmpty)
         CardSurface(child: Text('등록한 약이 없어요.', style: type(20))),
@@ -321,11 +488,13 @@ class FamilyPage extends StatelessWidget {
     required this.name,
     required this.now,
     required this.doses,
+    required this.onSettings,
   });
 
   final String name;
   final DateTime now;
   final List<Dose> doses;
+  final VoidCallback onSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -353,9 +522,22 @@ class FamilyPage extends StatelessWidget {
                 '이 기기에 저장한 기록이에요.',
                 style: type(18, c: YaksonColor.secondary),
               ),
-              for (final dose in doses) DoseRow(dose: dose, now: now),
+              for (final (index, dose) in doses.indexed)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: DoseRow(dose: dose, now: now, index: index + 1),
+                ),
             ],
           ),
+        ),
+        const SizedBox(height: 12),
+        YaksonButton(
+          '설정',
+          onPressed: onSettings,
+          minHeight: 56,
+          size: 18,
+          background: YaksonColor.surface,
+          foreground: YaksonColor.primary,
         ),
       ],
     );

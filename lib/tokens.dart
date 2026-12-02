@@ -77,6 +77,7 @@ class YaksonButton extends StatelessWidget {
     super.key,
     required this.onPressed,
     this.icon,
+    this.subtitle,
     this.minHeight = 72,
     this.background = YaksonColor.brandStrong,
     this.foreground = YaksonColor.onColor,
@@ -87,6 +88,7 @@ class YaksonButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
   final Widget? icon;
+  final String? subtitle;
   final double minHeight;
   final Color background;
   final Color foreground;
@@ -112,8 +114,20 @@ class YaksonButton extends StatelessWidget {
       runSpacing: 4,
       children: [
         ?icon,
-        Text(
-          label,
+        Text.rich(
+          TextSpan(
+            text: label,
+            children: [
+              if (subtitle case final String detail)
+                TextSpan(
+                  text: '\n$detail',
+                  style: type(
+                    16,
+                    c: onPressed == null ? YaksonColor.secondary : foreground,
+                  ),
+                ),
+            ],
+          ),
           textAlign: TextAlign.center,
           style: type(
             size,

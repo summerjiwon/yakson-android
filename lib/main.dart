@@ -70,6 +70,7 @@ class _HomeState extends State<_Home> {
   DoseBook _book = const DoseBook();
   Guardian? _guardian;
   String _name = '';
+  String? _recordedMedicine;
   DataSection? _damaged;
   bool _loaded = false;
   bool _loadFailed = false;
@@ -339,10 +340,44 @@ class _HomeState extends State<_Home> {
       _notice('이미 기록했거나 기록 가능 시간이 지났어요.');
       return;
     }
-    if (await _saveBook(updated) && mounted) _notice('복약을 기록했어요.');
+    if (await _saveBook(updated) && mounted) {
+      setState(() => _recordedMedicine = selected.name);
+    }
   }
 
-  Widget _settings() => ListView(
+  Future<void> _openSettings() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => StatefulBuilder(
+        builder: (context, refresh) => Scaffold(
+          appBar: AppBar(
+            automaticallyImplyLeading: false,
+            title: TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(56, 56)),
+              onPressed: () => Navigator.maybePop(context),
+              child: Text('뒤로', style: type(18, c: YaksonColor.brandStrong)),
+            ),
+          ),
+          body: SafeArea(
+            child: _settings(
+              onGuardian: () async {
+                await _editGuardian();
+                if (context.mounted) refresh(() {});
+              },
+              onName: () async {
+                await _editName();
+                if (context.mounted) refresh(() {});
+              },
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _settings({
+    required VoidCallback onGuardian,
+    required VoidCallback onName,
+  }) => ListView(
     padding: const EdgeInsets.all(12),
     children: [
       Padding(
@@ -368,7 +403,7 @@ class _HomeState extends State<_Home> {
               size: 18,
               background: YaksonColor.brandSubtle,
               foreground: YaksonColor.brandStrong,
-              onPressed: _editGuardian,
+              onPressed: onGuardian,
             ),
           ],
         ),
@@ -389,16 +424,7 @@ class _HomeState extends State<_Home> {
               size: 18,
               background: YaksonColor.neutral,
               foreground: YaksonColor.primary,
-              onPressed: _editName,
-            ),
-            const SizedBox(height: 10),
-            YaksonButton(
-              '가족 화면',
-              minHeight: 56,
-              size: 18,
-              background: YaksonColor.neutral,
-              foreground: YaksonColor.primary,
-              onPressed: () => setState(() => _family = true),
+              onPressed: onName,
             ),
           ],
         ),
@@ -442,105 +468,126 @@ class _HomeState extends State<_Home> {
   }
 
   @override
+  @override
   Widget build(BuildContext context) {
+    if (!_loaded) return Scaffold(body: SafeArea(child: _loadPage()));
+
     final now = widget.now();
     final today = _book.onDay(now);
     final upcoming = _book
         .near(now)
         .where((dose) => dose.status(now) == DoseStatus.scheduled)
         .toList();
-    final name = _name.isEmpty ? '어머님' : _name;
+    final guardian = _guardian;
+
     return Scaffold(
       body: SafeArea(
-        child: !_loaded
-            ? _loadPage()
-            : _family
-            ? FamilyPage(
-                name: _name.isEmpty ? '엄마' : _name,
-                now: now,
-                doses: today,
-              )
-            : switch (_tab) {
-                0 => SeniorHome(
-                  now: now,
-                  name: name,
-                  today: today,
-                  upcoming: upcoming,
-                  hasMedicine: _book.medicines.isNotEmpty,
-                  guardianLabel: _guardian == null
-                      ? '보호자 번호 등록'
-                      : '${_guardian!.label}에게 전화',
-                  onAdd: _editMedicine,
-                  onGuardian: _guardianAction,
-                  onEmergency: () => _call(_emergencyNumber),
-                  onRecord: _record,
-                ),
-                1 => MedicineList(
-                  medicines: _book.medicines,
-                  onAdd: _editMedicine,
-                  onEdit: _editMedicine,
-                  onStop: _stopMedicine,
-                ),
-                _ => _settings(),
-              },
-      ),
-      bottomNavigationBar: !_loaded
-          ? null
-          : ColoredBox(
-              color: YaksonColor.surface,
-              child: SafeArea(
-                top: false,
-                child: Row(
-                  children: [
-                    for (final (index, entry) in [
-                      ('홈', Icons.home_rounded),
-                      ('내 약', Icons.medication_outlined),
-                      ('설정', Icons.settings_outlined),
-                    ].indexed)
-                      Expanded(
-                        child: Semantics(
-                          selected: index == _tab && !_family,
-                          child: TextButton(
-                            style: TextButton.styleFrom(
-                              minimumSize: const Size(56, 64),
-                            ),
-                            onPressed: () => setState(() {
-                              _family = false;
-                              _tab = index;
-                            }),
-                            child: Wrap(
-                              alignment: WrapAlignment.center,
-                              runSpacing: 3,
-                              spacing: 5,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Icon(
-                                  entry.$2,
-                                  size: 22,
-                                  color: index == _tab && !_family
-                                      ? YaksonColor.brandStrong
-                                      : YaksonColor.secondary,
-                                ),
-                                Text(
-                                  entry.$1,
-                                  textAlign: TextAlign.center,
-                                  style: type(
-                                    18,
-                                    c: index == _tab && !_family
-                                        ? YaksonColor.brandStrong
-                                        : YaksonColor.secondary,
-                                    w: FontWeight.w800,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Wrap(
+                spacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
+                children: [
+                  Text('약손케어 체험판', style: type(15, c: YaksonColor.secondary)),
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(56, 56),
+                    ),
+                    onPressed: () => setState(() => _family = !_family),
+                    child: Text(
+                      _family ? '어르신 화면' : '가족 화면',
+                      style: type(
+                        17,
+                        w: FontWeight.w700,
+                        c: YaksonColor.brandStrong,
                       ),
-                  ],
-                ),
+                    ),
+                  ),
+                ],
               ),
             ),
+            Expanded(
+              child: _family
+                  ? FamilyPage(
+                      name: _name.isEmpty ? '엄마' : _name,
+                      now: now,
+                      doses: today,
+                      onSettings: _openSettings,
+                    )
+                  : _tab == 0
+                  ? SeniorHome(
+                      now: now,
+                      name: _name.isEmpty ? '어머님' : _name,
+                      today: today,
+                      upcoming: upcoming,
+                      hasMedicine: _book.medicines.isNotEmpty,
+                      recordedMedicine: _recordedMedicine,
+                      guardianLabel: guardian == null
+                          ? '보호자 번호 등록'
+                          : '${guardian.label}에게 전화',
+                      onAdd: _editMedicine,
+                      onGuardian: _guardianAction,
+                      onEmergency: () => _call(_emergencyNumber),
+                      onRecord: _record,
+                    )
+                  : MedicineList(
+                      medicines: _book.medicines,
+                      onAdd: _editMedicine,
+                      onEdit: _editMedicine,
+                      onStop: _stopMedicine,
+                      onSettings: _openSettings,
+                    ),
+            ),
+          ],
+        ),
+      ),
+      bottomNavigationBar: _family ? null : _navigation(),
     );
   }
+
+  Widget _navigation() => ColoredBox(
+    color: YaksonColor.surface,
+    child: SafeArea(
+      top: false,
+      child: Row(
+        children: [
+          _tabButton(0, '홈', _tab == 0 ? 'home_imgicon1' : 'cabinet_imgicon1'),
+          _tabButton(
+            1,
+            '내 약통',
+            _tab == 1 ? 'cabinet_imgicon2' : 'home_imgicon2',
+          ),
+        ],
+      ),
+    ),
+  );
+
+  Widget _tabButton(int index, String label, String image) => Expanded(
+    child: Semantics(
+      selected: _tab == index,
+      child: TextButton(
+        style: TextButton.styleFrom(minimumSize: const Size(56, 64)),
+        onPressed: () => setState(() => _tab = index),
+        child: Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            figmaIcon(image, 24),
+            Text(
+              label,
+              style: type(
+                18,
+                w: FontWeight.w800,
+                c: _tab == index ? YaksonColor.primary : YaksonColor.tertiary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

@@ -24,7 +24,17 @@ void main() {
         InMemorySharedPreferencesAsync.empty();
   });
 
-  Future<void> open(WidgetTester tester, {DialPhone? dial}) async {
+  Future<void> open(
+    WidgetTester tester, {
+    DialPhone? dial,
+    bool useCurrentView = false,
+  }) async {
+    if (!useCurrentView) {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+    }
     await tester.pumpWidget(YaksonApp(now: () => now, dial: dial));
     await tester.pumpAndSettle();
   }
@@ -50,6 +60,17 @@ void main() {
     expect(find.text('등록한 약이 없어요'), findsOneWidget);
     expect(find.text('약 등록하기'), findsOneWidget);
     expect(find.text('보호자 번호 등록'), findsOneWidget);
+    expect(find.text('가족 화면'), findsOneWidget);
+    expect(find.text('내 약통'), findsOneWidget);
+    expect(find.text('설정'), findsNothing);
+    expect(
+      tester.getTopLeft(find.text('오늘 먹을 약')).dy,
+      greaterThan(tester.getBottomLeft(find.text('약 등록하기')).dy),
+    );
+    expect(
+      tester.getTopLeft(find.text('보호자 번호 등록')).dy,
+      greaterThan(tester.getBottomLeft(find.text('오늘 먹을 약')).dy),
+    );
     await tap(tester, '도와주세요\n119 전화');
     expect(calls, ['119']);
   });
@@ -74,6 +95,7 @@ void main() {
     await tap(tester, '딸에게 전화');
     expect(calls, ['01000000000']);
 
+    await tap(tester, '내 약통');
     await tap(tester, '설정');
     await tap(tester, '보호자 전화번호');
     await tester.enterText(find.byType(TextFormField).first, '아들');
@@ -90,9 +112,11 @@ void main() {
     await tap(tester, '아들에게 전화');
     expect(calls, ['01000000000', '01000000001']);
 
+    await tap(tester, '내 약통');
     await tap(tester, '설정');
     await tap(tester, '보호자 전화번호');
     await tap(tester, '번호 지우기');
+    await tap(tester, '뒤로');
     await tap(tester, '홈');
     expect(find.text('보호자 번호 등록'), findsOneWidget);
   });
@@ -175,6 +199,7 @@ void main() {
     final calls = <String>[];
     await open(
       tester,
+      useCurrentView: true,
       dial: (number) async {
         calls.add(number);
         return true;
