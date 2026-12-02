@@ -19,10 +19,12 @@ class SeniorHome extends StatelessWidget {
     required this.onAdd,
     required this.onGuardian,
     required this.onEmergency,
+    required this.room,
     required this.onRecord,
     this.recordedMedicine,
   });
 
+  final Widget room;
   final DateTime now;
   final String name;
   final List<Dose> today;
@@ -43,130 +45,136 @@ class SeniorHome extends StatelessWidget {
         : upcoming.where((dose) => dose.due == next.due).toList();
     final recordable = group.where((dose) => dose.canRecord(now)).toList();
     final recorded = recordedMedicine;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일',
-                style: type(18, c: YaksonColor.secondary),
-              ),
-              Text(
-                '$name, ${now.hour < 12 ? '좋은 아침이에요' : '안녕하세요'}',
-                style: type(28, w: FontWeight.w800),
-              ),
-            ],
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          room,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일',
+                  style: type(18, c: YaksonColor.secondary),
+                ),
+                Text(
+                  '${name.isEmpty ? '' : '$name, '}${now.hour < 12 ? '좋은 아침이에요' : '안녕하세요'}',
+                  style: type(28, w: FontWeight.w800),
+                ),
+              ],
+            ),
           ),
-        ),
-        if (recorded != null) ...[
-          Semantics(
-            liveRegion: true,
-            child: CardSurface(
-              radius: 22,
-              padding: const EdgeInsets.all(20),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    radius: 18,
-                    backgroundColor: YaksonColor.brand,
-                    child: figmaIcon('saved_imgiconcheck', 22),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      '$recorded 기록했어요',
-                      style: type(18, w: FontWeight.w800),
+          if (recorded != null) ...[
+            Semantics(
+              liveRegion: true,
+              child: CardSurface(
+                radius: 22,
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  children: [
+                    CircleAvatar(
+                      radius: 18,
+                      backgroundColor: YaksonColor.brand,
+                      child: figmaIcon('saved_imgiconcheck', 22),
                     ),
-                  ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        '$recorded 기록했어요',
+                        style: type(18, w: FontWeight.w800),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          _NextCard(
+            now: now,
+            doses: group,
+            hasMedicine: hasMedicine,
+            action: next == null
+                ? onAdd
+                : recordable.isEmpty
+                ? null
+                : () => onRecord(recordable),
+          ),
+          const SizedBox(height: 12),
+          CardSurface(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 182),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('오늘 먹을 약', style: type(20, w: FontWeight.w800)),
+                  const SizedBox(height: 12),
+                  if (today.isEmpty)
+                    Text(
+                      '오늘 등록된 복약 일정이 없어요.',
+                      style: type(18, c: YaksonColor.secondary),
+                    )
+                  else
+                    for (final (index, dose) in today.indexed)
+                      Padding(
+                        padding: EdgeInsets.only(
+                          bottom: index + 1 == today.length ? 0 : 12,
+                        ),
+                        child: DoseRow(
+                          dose: dose,
+                          now: now,
+                          index: index + 1,
+                          isNext: recordable.any(
+                            (next) => next.key == dose.key,
+                          ),
+                          onRecord: dose.canRecord(now)
+                              ? () => onRecord([dose])
+                              : null,
+                        ),
+                      ),
                 ],
               ),
             ),
           ),
           const SizedBox(height: 12),
-        ],
-        _NextCard(
-          now: now,
-          doses: group,
-          hasMedicine: hasMedicine,
-          action: next == null
-              ? onAdd
-              : recordable.isEmpty
-              ? null
-              : () => onRecord(recordable),
-        ),
-        const SizedBox(height: 12),
-        CardSurface(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 182),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('오늘 먹을 약', style: type(20, w: FontWeight.w800)),
-                const SizedBox(height: 12),
-                if (today.isEmpty)
-                  Text(
-                    '오늘 등록된 복약 일정이 없어요.',
-                    style: type(18, c: YaksonColor.secondary),
-                  )
-                else
-                  for (final (index, dose) in today.indexed)
-                    Padding(
-                      padding: EdgeInsets.only(
-                        bottom: index + 1 == today.length ? 0 : 12,
-                      ),
-                      child: DoseRow(
-                        dose: dose,
-                        now: now,
-                        index: index + 1,
-                        isNext: recordable.any((next) => next.key == dose.key),
-                        onRecord: dose.canRecord(now)
-                            ? () => onRecord([dose])
-                            : null,
-                      ),
-                    ),
-              ],
-            ),
+          LayoutBuilder(
+            builder: (context, limits) {
+              final stacked =
+                  MediaQuery.textScalerOf(context).scale(22) >
+                  limits.maxWidth / 13;
+              final call = YaksonButton(
+                guardianLabel,
+                onPressed: onGuardian,
+                background: YaksonColor.surface,
+                foreground: YaksonColor.primary,
+              );
+              final help = YaksonButton(
+                '도와주세요',
+                subtitle: '119 전화',
+                onPressed: onEmergency,
+                background: YaksonColor.dangerSubtle,
+                foreground: YaksonColor.dangerText,
+              );
+              return stacked
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [call, const SizedBox(height: 12), help],
+                    )
+                  : Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: call),
+                        const SizedBox(width: 12),
+                        Expanded(child: help),
+                      ],
+                    );
+            },
           ),
-        ),
-        const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, limits) {
-            final stacked =
-                MediaQuery.textScalerOf(context).scale(22) >
-                limits.maxWidth / 13;
-            final call = YaksonButton(
-              guardianLabel,
-              onPressed: onGuardian,
-              background: YaksonColor.surface,
-              foreground: YaksonColor.primary,
-            );
-            final help = YaksonButton(
-              '도와주세요',
-              subtitle: '119 전화',
-              onPressed: onEmergency,
-              background: YaksonColor.dangerSubtle,
-              foreground: YaksonColor.dangerText,
-            );
-            return stacked
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [call, const SizedBox(height: 12), help],
-                  )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: call),
-                      const SizedBox(width: 12),
-                      Expanded(child: help),
-                    ],
-                  );
-          },
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

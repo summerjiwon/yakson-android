@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'dose.dart';
+import 'boogi_room.dart';
+import 'boogi_services.dart';
 import 'forms.dart';
 import 'preferences.dart';
 import 'senior.dart';
@@ -65,6 +67,71 @@ class _HomeState extends State<_Home> {
   static const _emergencyNumber = '119';
 
   final _prefs = YaksonPreferences();
+  final _alarms = BoogiAlarms();
+  final _announced = <String>{};
+  bool _showingAlarm = false;
+
+  Future<void> _schedule({bool ask = false}) async {
+    final note = await _alarms.sync(_book, widget.now(), ask: ask);
+    if (mounted && note != null) _notice(note);
+  }
+
+  void _remind() {
+    if (_showingAlarm ||
+        WidgetsBinding.instance.lifecycleState == AppLifecycleState.paused) {
+      return;
+    }
+    final now = widget.now();
+    final due = _book
+        .onDay(now)
+        .where(
+          (d) =>
+              d.takenAt == null &&
+              !d.closed &&
+              now.difference(d.due).inSeconds >= 0 &&
+              now.difference(d.due).inSeconds < 60 &&
+              !_announced.contains(d.key),
+        )
+        .toList();
+    if (due.isEmpty) return;
+    _announced.addAll(due.map((d) => d.key));
+    final refill = due.any(
+      (d) => _book.medicines.any(
+        (m) =>
+            m.id == d.medicineId &&
+            m.lastDay == calendarDay(now) &&
+            m.schedules.last.minute == d.due.hour * 60 + d.due.minute,
+      ),
+    );
+    final message = refill ? '$doseMessage $refillMessage' : doseMessage;
+    _showingAlarm = true;
+    unawaited(say(message));
+    showDialog<void>(
+      context: context,
+      builder: (c) => AlertDialog(
+        scrollable: true,
+        title: const Text('부기의 복약 알람'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            boogiArtwork('hello', height: 155),
+            Text(message),
+            Text(due.map((d) => d.name).join(', ')),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(c),
+            child: const Text('확인'),
+          ),
+        ],
+      ),
+    ).whenComplete(() {
+      _showingAlarm = false;
+      stopVoice();
+    });
+  }
+
   late final Timer _clock;
   late final AppLifecycleListener _lifecycle;
   DoseBook _book = const DoseBook();
@@ -83,12 +150,20 @@ class _HomeState extends State<_Home> {
   void initState() {
     super.initState();
     _clock = Timer.periodic(const Duration(seconds: 15), (_) => _refresh());
-    _lifecycle = AppLifecycleListener(onResume: _refresh);
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        _refresh();
+        if (_loaded) unawaited(_schedule());
+      },
+    );
     unawaited(_load());
   }
 
   void _refresh() {
-    if (_loaded && mounted) setState(() {});
+    if (_loaded && mounted) {
+      setState(() {});
+      _remind();
+    }
   }
 
   @override
@@ -114,6 +189,7 @@ class _HomeState extends State<_Home> {
         _name = saved.name;
         _loaded = true;
       });
+      unawaited(_schedule());
     } on DamagedSection catch (error) {
       if (mounted) setState(() => _damaged = error.section);
     } on Object {
@@ -193,9 +269,18 @@ class _HomeState extends State<_Home> {
           builder: (_) => MedicineForm(
             medicine: medicine,
             now: widget.now,
-            onSave: (draft) => _saveBook(
-              _book.saveMedicine(draft, widget.now(), previous: medicine),
-            ),
+            onSave: (draft, lastDay) async {
+              final saved = await _saveBook(
+                _book.saveMedicine(
+                  draft,
+                  widget.now(),
+                  previous: medicine,
+                  lastDay: lastDay,
+                ),
+              );
+              if (saved) await _schedule(ask: true);
+              return saved;
+            },
           ),
         ),
       );
@@ -206,7 +291,11 @@ class _HomeState extends State<_Home> {
       '${medicine.name}의 예정 일정을 중지해요. 지금까지 기록은 보관해요.',
       '일정 중지',
     );
-    if (stop && mounted) await _saveBook(_book.stop(medicine, widget.now()));
+    if (stop &&
+        mounted &&
+        await _saveBook(_book.stop(medicine, widget.now()))) {
+      await _schedule();
+    }
   }
 
   Future<void> _editGuardian() => Navigator.of(context).push<void>(
@@ -342,6 +431,7 @@ class _HomeState extends State<_Home> {
     }
     if (await _saveBook(updated) && mounted) {
       setState(() => _recordedMedicine = selected.name);
+      unawaited(_schedule());
     }
   }
 
@@ -491,7 +581,10 @@ class _HomeState extends State<_Home> {
                 crossAxisAlignment: WrapCrossAlignment.center,
                 alignment: WrapAlignment.spaceBetween,
                 children: [
-                  Text('약손케어 체험판', style: type(15, c: YaksonColor.secondary)),
+                  Text(
+                    '약손케어   /   부기',
+                    style: type(15, c: YaksonColor.secondary),
+                  ),
                   TextButton(
                     style: TextButton.styleFrom(
                       minimumSize: const Size(56, 56),
@@ -519,8 +612,15 @@ class _HomeState extends State<_Home> {
                     )
                   : _tab == 0
                   ? SeniorHome(
+                      room: BoogiRoom(
+                        now: now,
+                        book: _book,
+                        name: _name,
+                        onSettings: _openSettings,
+                        onMedicine: () => setState(() => _tab = 1),
+                      ),
                       now: now,
-                      name: _name.isEmpty ? '어머님' : _name,
+                      name: _name,
                       today: today,
                       upcoming: upcoming,
                       hasMedicine: _book.medicines.isNotEmpty,

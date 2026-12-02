@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'dose.dart';
+import 'boogi_services.dart';
 import 'preferences.dart';
 import 'tokens.dart';
 
@@ -52,7 +53,7 @@ class MedicineForm extends StatefulWidget {
 
   final Medicine? medicine;
   final DateTime Function() now;
-  final Future<bool> Function(MedicineDraft) onSave;
+  final Future<bool> Function(MedicineDraft, DateTime?) onSave;
 
   @override
   State<MedicineForm> createState() => _MedicineFormState();
@@ -66,6 +67,35 @@ class _MedicineFormState extends State<MedicineForm> {
     for (final schedule in widget.medicine?.schedules ?? <MedicationSchedule>[])
       (id: schedule.id, minute: schedule.minute),
   ];
+  late DateTime? _lastDay = widget.medicine?.lastDay;
+  String? _scanNote;
+  bool _scanning = false;
+
+  Future<void> _scan() async {
+    setState(() => _scanning = true);
+    try {
+      final text = await scanPrescription();
+      if (!mounted || text == null) return;
+      final days = prescriptionDays(text);
+      setState(() {
+        _scanNote = text.isEmpty ? '글자를 읽지 못했어요. 직접 입력해 주세요.' : text;
+        final label = RegExp(
+          r'(?:약품명|의약품명|제품명)\s*[:：]\s*([^\r\n]{1,60})',
+        ).firstMatch(text);
+        if (label != null && _name.text.trim().isEmpty) {
+          _name.text = label.group(1)!.trim();
+        }
+        if (days != null) _lastDay = calendarDay(widget.now(), days - 1);
+      });
+    } catch (_) {
+      if (mounted) {
+        setState(() => _scanNote = '카메라로 읽을 수 없어요. 약 봉투를 보고 직접 입력해 주세요.');
+      }
+    } finally {
+      if (mounted) setState(() => _scanning = false);
+    }
+  }
+
   String? _timeError;
   bool _saving = false;
 
@@ -77,6 +107,10 @@ class _MedicineFormState extends State<MedicineForm> {
     final selected = await showTimePicker(
       context: context,
       initialTime: initial,
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
     );
     if (!mounted || selected == null) return;
     final minute = selected.hour * 60 + selected.minute;
@@ -108,7 +142,7 @@ class _MedicineFormState extends State<MedicineForm> {
       name: _name.text.trim(),
       note: _note.text.trim(),
       times: List.of(_times),
-    ));
+    ), _lastDay);
     if (!mounted) return;
     if (saved) {
       Navigator.pop(context);
@@ -132,6 +166,18 @@ class _MedicineFormState extends State<MedicineForm> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (supportsDeviceFeatures)
+            OutlinedButton.icon(
+              onPressed: _scanning ? null : _scan,
+              icon: const Icon(Icons.document_scanner_outlined),
+              label: Text(_scanning ? '처방전 읽는 중…' : '처방전 촬영'),
+            ),
+          if (_scanNote != null) ...[
+            const Text(
+              '약 이름과 인식 결과를 처방전과 확인해 주세요. 기간은 오늘부터 계산해요. 종료일은 아래에서 수정할 수 있어요.',
+            ),
+            SelectableText(_scanNote!),
+          ],
           TextFormField(
             controller: _name,
             maxLength: 60,
@@ -144,6 +190,32 @@ class _MedicineFormState extends State<MedicineForm> {
                 (value ?? '').trim().isEmpty ? '약 이름을 적어 주세요.' : null,
           ),
           const SizedBox(height: 14),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.date_range),
+            onPressed: () async {
+              final today = calendarDay(widget.now());
+              final last = _lastDay;
+              final day = await showDatePicker(
+                context: context,
+                initialDate: last != null && !last.isBefore(today)
+                    ? last
+                    : today,
+                firstDate: today,
+                lastDate: DateTime(today.year + 10, 12, 31),
+              );
+              if (mounted && day != null) setState(() => _lastDay = day);
+            },
+            label: Text(
+              _lastDay == null
+                  ? '복약 종료일 선택 (선택)'
+                  : '마지막 복약일 ${_lastDay!.year}.${_lastDay!.month}.${_lastDay!.day}',
+            ),
+          ),
+          if (_lastDay != null)
+            TextButton(
+              onPressed: () => setState(() => _lastDay = null),
+              child: const Text('종료일 지우기'),
+            ),
           Text('복용 시간', style: type(22, w: FontWeight.w800)),
           const SizedBox(height: 4),
           Text('매일 같은 시간에 표시돼요.', style: type(18, c: YaksonColor.secondary)),
@@ -220,7 +292,7 @@ class _MedicineFormState extends State<MedicineForm> {
           const SizedBox(height: 12),
           YaksonButton(
             _saving ? '저장 중…' : '약 저장',
-            onPressed: _saving ? null : _save,
+            onPressed: _saving || _scanning ? null : _save,
           ),
         ],
       ),

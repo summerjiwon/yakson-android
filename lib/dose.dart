@@ -1,11 +1,7 @@
 String clockText(DateTime time) => timeText(time.hour * 60 + time.minute);
 
-String timeText(int minute) {
-  final hour = minute ~/ 60;
-  final period = hour < 12 ? '오전' : '오후';
-  final hour12 = hour % 12 == 0 ? 12 : hour % 12;
-  return '$period $hour12:${(minute % 60).toString().padLeft(2, '0')}';
-}
+String timeText(int minute) =>
+    '${(minute ~/ 60).toString().padLeft(2, '0')}:${(minute % 60).toString().padLeft(2, '0')}';
 
 DateTime calendarDay(DateTime time, [int offset = 0]) =>
     DateTime(time.year, time.month, time.day + offset);
@@ -49,6 +45,7 @@ class Medicine {
     this.note,
     this.schedules, {
     this.active = true,
+    this.lastDay,
   });
 
   final int id;
@@ -56,6 +53,7 @@ class Medicine {
   final String note;
   final List<MedicationSchedule> schedules;
   final bool active;
+  final DateTime? lastDay;
 
   factory Medicine.fromJson(Map<String, dynamic> json) => Medicine(
     json['id'] as int,
@@ -67,6 +65,7 @@ class Medicine {
         )
         .toList(),
     active: json['active'] as bool,
+    lastDay: DateTime.tryParse(json['lastDay'] as String? ?? ''),
   );
 
   Map<String, Object> toJson() => {
@@ -75,6 +74,7 @@ class Medicine {
     'note': note,
     'schedules': schedules.map((item) => item.toJson()).toList(),
     'active': active,
+    if (lastDay != null) 'lastDay': lastDay!.toIso8601String(),
   };
 }
 
@@ -185,7 +185,10 @@ class DoseBook {
     };
     for (final medicine in medicines.where((entry) => entry.active)) {
       for (final schedule in medicine.schedules) {
-        if (date.isBefore(schedule.firstDay)) continue;
+        if (date.isBefore(schedule.firstDay) ||
+            (medicine.lastDay != null && date.isAfter(medicine.lastDay!))) {
+          continue;
+        }
         final dose = Dose(
           medicine.id,
           schedule.id,
@@ -214,6 +217,7 @@ class DoseBook {
     MedicineDraft draft,
     DateTime now, {
     Medicine? previous,
+    DateTime? lastDay,
   }) {
     var id = nextId;
     final medicineId = previous?.id ?? id++;
@@ -231,7 +235,13 @@ class DoseBook {
       schedules.add(MedicationSchedule(old?.id ?? id++, time.minute, firstDay));
     }
     schedules.sort((a, b) => a.minute.compareTo(b.minute));
-    final updated = Medicine(medicineId, draft.name, draft.note, schedules);
+    final updated = Medicine(
+      medicineId,
+      draft.name,
+      draft.note,
+      schedules,
+      lastDay: lastDay,
+    );
     return DoseBook(
       medicines: [
         for (final medicine in medicines)
@@ -253,6 +263,7 @@ class DoseBook {
             entry.note,
             entry.schedules,
             active: false,
+            lastDay: entry.lastDay,
           )
         else
           entry,

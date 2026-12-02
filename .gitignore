@@ -52,3 +52,7 @@ app.*.map.json
 key.properties
 *.p12
 *.mobileprovision
+
+# Official Busan artwork is supplied separately for the team build.
+/assets/boogi/*.webp
+!/assets/boogi/room.webp

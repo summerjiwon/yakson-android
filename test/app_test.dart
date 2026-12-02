@@ -42,6 +42,7 @@ void main() {
   Future<void> tap(WidgetTester tester, String label) async {
     final button = find.text(label);
     await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
     await tester.tap(button);
     await tester.pumpAndSettle();
   }
