@@ -1,0 +1,103 @@
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'dose.dart';
+
+String? normalizedPhone(String input) {
+  final number = input.replaceAll(RegExp(r'[\s-]+'), '');
+  if (!RegExp(r'^\+?[0-9]{7,15}$').hasMatch(number)) return null;
+  return number;
+}
+
+class Guardian {
+  const Guardian(this.label, this.number);
+
+  final String label;
+  final String number;
+
+  factory Guardian.fromJson(Map<String, dynamic> json) {
+    final label = (json['label'] as String).trim();
+    final number = normalizedPhone(json['number'] as String);
+    if (number == null || label.isEmpty) {
+      throw const FormatException('Invalid guardian');
+    }
+    return Guardian(label, number);
+  }
+
+  Map<String, String> toJson() => {'label': label, 'number': number};
+}
+
+enum DataSection {
+  medication('yakson.regimen.v1', '등록한 약과 복약 기록'),
+  guardian('yakson.guardian.v1', '보호자 전화번호와 호칭'),
+  name('yakson.demo.display_name', '내 이름·호칭');
+
+  const DataSection(this.key, this.label);
+
+  final String key;
+  final String label;
+}
+
+class DamagedSection implements Exception {
+  const DamagedSection(this.section);
+
+  final DataSection section;
+}
+
+class YaksonPreferences {
+  final _prefs = SharedPreferencesAsync();
+
+  Future<({DoseBook book, Guardian? guardian, String name})> read() async {
+    final values = await _prefs.getAll(
+      allowList: DataSection.values.map((section) => section.key).toSet(),
+    );
+    return (
+      book: _read(
+        values,
+        DataSection.medication,
+        const DoseBook(),
+        (raw) => DoseBook.fromJson(jsonDecode(raw) as Map<String, dynamic>),
+      ),
+      guardian: _read<Guardian?>(
+        values,
+        DataSection.guardian,
+        null,
+        (raw) => Guardian.fromJson(jsonDecode(raw) as Map<String, dynamic>),
+      ),
+      name: _read(values, DataSection.name, '', (raw) => raw.trim()),
+    );
+  }
+
+  T _read<T>(
+    Map<String, Object?> values,
+    DataSection section,
+    T fallback,
+    T Function(String) decode,
+  ) {
+    final raw = values[section.key];
+    if (raw == null) return fallback;
+    try {
+      return decode(raw as String);
+    } on FormatException {
+      throw DamagedSection(section);
+    } on TypeError {
+      throw DamagedSection(section);
+    }
+  }
+
+  Future<void> writeBook(DoseBook book) =>
+      _prefs.setString(DataSection.medication.key, jsonEncode(book.toJson()));
+
+  Future<void> writeGuardian(Guardian? guardian) => guardian == null
+      ? reset(DataSection.guardian)
+      : _prefs.setString(
+          DataSection.guardian.key,
+          jsonEncode(guardian.toJson()),
+        );
+
+  Future<void> writeName(String name) =>
+      _prefs.setString(DataSection.name.key, name);
+
+  Future<void> reset(DataSection section) => _prefs.remove(section.key);
+}

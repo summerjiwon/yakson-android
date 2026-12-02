@@ -1,15 +1,16 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:yakson_care/dose.dart';
 import 'package:yakson_care/main.dart';
+import 'package:yakson_care/preferences.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  final now = DateTime(2026, 12, 2, 8, 30);
   setUpAll(() async {
     await (FontLoader(
       'Inter',
@@ -23,224 +24,168 @@ void main() {
         InMemorySharedPreferencesAsync.empty();
   });
 
-  testWidgets('cold link, record, then repeat after app restart', (
-    tester,
-  ) async {
-    final links = StreamController<Uri>();
-    addTearDown(links.close);
-    final tag = Uri.parse('https://yakson.example/tag/demo-pillbox');
-
-    links.add(tag);
-    await tester.pumpWidget(YaksonApp(links: links.stream));
+  Future<void> open(WidgetTester tester, {DialPhone? dial}) async {
+    await tester.pumpWidget(YaksonApp(now: () => now, dial: dial));
     await tester.pumpAndSettle();
-    expect(find.text('예시 복약 기록을\n남겨 주세요'), findsOneWidget);
-
-    await tester.tap(find.text('약 먹었어요'));
-    await tester.pumpAndSettle();
-    expect(find.text('아침 약 기록했어요'), findsOneWidget);
-
-    await tester.pumpWidget(const SizedBox.shrink());
-    final restarted = StreamController<Uri>();
-    addTearDown(restarted.close);
-    restarted.add(tag);
-    await tester.pumpWidget(YaksonApp(links: restarted.stream));
-    await tester.pumpAndSettle();
-    expect(find.text('아침 약은 8:12에 드셨어요'), findsOneWidget);
-    expect(find.text('약 먹었어요'), findsNothing);
-
-    await tester.tap(find.text('가족 화면'));
-    await tester.pumpAndSettle();
-    expect(find.text('2 / 3회'), findsOneWidget);
-  });
-
-  testWidgets(
-    'small screen and large text can still reach the confirm action',
-    (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(320, 560);
-      tester.platformDispatcher.textScaleFactorTestValue = 2;
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-
-      await tester.pumpWidget(const YaksonApp(links: Stream.empty()));
-      await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text('약 먹었어요').hitTestable(), 110);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('약 먹었어요'));
-      await tester.pumpAndSettle();
-
-      await tester.scrollUntilVisible(find.text('나중에 먹을게요').hitTestable(), 120);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('나중에 먹을게요'));
-      await tester.pumpAndSettle();
-      expect(find.text('다음 약까지'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets('emergency rehearsal requires a hold and offers cancellation', (
-    tester,
-  ) async {
-    await tester.pumpWidget(const YaksonApp(links: Stream.empty()));
-    await tester.pumpAndSettle();
-
-    final help = find.text('도와주세요');
-    await tester.scrollUntilVisible(help, 160);
-    await tester.tap(help);
-    await tester.pumpAndSettle();
-    expect(find.text('긴급 요청 연습'), findsNothing);
-    expect(find.text('3초 동안 꾹 눌러 주세요'), findsOneWidget);
-
-    final gesture = await tester.startGesture(tester.getCenter(help));
-    await tester.pump(const Duration(seconds: 3));
-    await gesture.up();
-    await tester.pumpAndSettle();
-    expect(find.text('5초'), findsOneWidget);
-    await tester.tap(find.text('취소'));
-    await tester.pumpAndSettle();
-    expect(find.text('긴급 요청 연습'), findsNothing);
-  });
-
-  for (final action in ['취소', '연습 완료', '뒤로']) {
-    testWidgets('$action closes the dialog just before timeout', (
-      tester,
-    ) async {
-      await tester.pumpWidget(const YaksonApp(links: Stream.empty()));
-      await tester.pumpAndSettle();
-      final help = find.text('도와주세요');
-      await tester.scrollUntilVisible(help, 160);
-      final gesture = await tester.startGesture(tester.getCenter(help));
-      await tester.pump(const Duration(seconds: 3));
-      await gesture.up();
-      await tester.pumpAndSettle();
-      await tester.pump(const Duration(milliseconds: 4700));
-      expect(find.text('1초'), findsOneWidget);
-
-      if (action == '뒤로') {
-        await tester.binding.handlePopRoute();
-      } else {
-        await tester.tap(find.text(action));
-      }
-      await tester.pump(const Duration(milliseconds: 200));
-      await tester.pumpAndSettle();
-
-      expect(find.text('약손케어 체험판'), findsOneWidget);
-      expect(find.text('긴급 요청 연습'), findsNothing);
-      expect(tester.takeException(), isNull);
-      expect(
-        find.text('긴급 요청 연습이 끝났어요. 발신이나 메시지 전송은 없었어요.'),
-        action == '연습 완료' ? findsOneWidget : findsNothing,
-      );
-    });
   }
 
-  testWidgets('both screens mark an expired, unrecorded dose as missed', (
+  Future<void> tap(WidgetTester tester, String label) async {
+    final button = find.text(label);
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('first start offers registration and independent 119 dialing', (
     tester,
   ) async {
-    await tester.pumpWidget(const YaksonApp(links: Stream.empty()));
-    await tester.pumpAndSettle();
-    expect(find.textContaining('놓침'), findsNothing);
-    await tester.tap(find.text('내 약통'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('체험 설정'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('오후 12:00'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('홈'));
-    await tester.pumpAndSettle();
-    expect(find.text('놓침 · 8:30'), findsOneWidget);
-    await tester.tap(find.text('가족 화면'));
-    await tester.pumpAndSettle();
-    expect(find.text('놓침 · 8:30'), findsOneWidget);
+    final calls = <String>[];
+    await open(
+      tester,
+      dial: (number) async {
+        calls.add(number);
+        return true;
+      },
+    );
+    expect(find.text('등록한 약이 없어요'), findsOneWidget);
+    expect(find.text('약 등록하기'), findsOneWidget);
+    expect(find.text('보호자 번호 등록'), findsOneWidget);
+    await tap(tester, '도와주세요\n119 전화');
+    expect(calls, ['119']);
   });
 
-  testWidgets(
-    'corruption recovery requires confirmation and preserves settings',
-    (tester) async {
-      const recordKey = 'yakson.demo.dose_logs.v1';
-      const displayNameKey = 'yakson.demo.display_name';
-      final prefs = SharedPreferencesAsync();
-      await prefs.setString(recordKey, '{invalid');
-      await prefs.setString(displayNameKey, '보라님');
-      await tester.pumpWidget(const YaksonApp(links: Stream.empty()));
-      await tester.pumpAndSettle();
-      expect(find.text('체험 복약 기록이 손상됐어요.'), findsOneWidget);
+  testWidgets('save, replace and delete a guardian number', (tester) async {
+    final calls = <String>[];
+    await open(
+      tester,
+      dial: (number) async {
+        calls.add(number);
+        return true;
+      },
+    );
+    await tap(tester, '보호자 번호 등록');
+    final number = find.byType(TextFormField).last;
+    await tester.enterText(number, '119');
+    await tap(tester, '번호 저장');
+    expect(find.text('전화번호를 확인해 주세요.'), findsOneWidget);
 
-      await tester.tap(find.text('체험 기록 초기화'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('취소'));
-      await tester.pumpAndSettle();
-      expect(await prefs.getString(recordKey), '{invalid');
+    await tester.enterText(number, '010-0000-0000');
+    await tap(tester, '번호 저장');
+    await tap(tester, '딸에게 전화');
+    expect(calls, ['01000000000']);
 
-      await tester.tap(find.text('체험 기록 초기화'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('기록 초기화'));
-      await tester.pumpAndSettle();
-      expect(await prefs.getString(recordKey), isNull);
-      expect(find.text('보라님, 좋은 아침이에요'), findsOneWidget);
-    },
-  );
-
-  testWidgets('changing the display name updates both screens after restart', (
-    tester,
-  ) async {
-    const app = YaksonApp(links: Stream.empty());
-    await tester.pumpWidget(app);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('내 약통'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('체험 설정'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('표시 이름·호칭 바꾸기'));
-    await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), '  보라님  ');
-    await tester.tap(find.text('저장'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('홈'));
-    await tester.pumpAndSettle();
-    expect(find.text('보라님, 좋은 아침이에요'), findsOneWidget);
-
+    await tap(tester, '설정');
+    await tap(tester, '보호자 전화번호');
+    await tester.enterText(find.byType(TextFormField).first, '아들');
+    await tester.enterText(find.byType(TextFormField).last, '010-0000-0001');
+    await tap(tester, '번호 저장');
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.pumpWidget(app);
-    await tester.pumpAndSettle();
-    expect(find.text('보라님, 좋은 아침이에요'), findsOneWidget);
-    await tester.tap(find.text('가족 화면'));
-    await tester.pumpAndSettle();
-    expect(find.text('보라님 · 가족 화면'), findsOneWidget);
+    await open(
+      tester,
+      dial: (number) async {
+        calls.add(number);
+        return true;
+      },
+    );
+    await tap(tester, '아들에게 전화');
+    expect(calls, ['01000000000', '01000000001']);
+
+    await tap(tester, '설정');
+    await tap(tester, '보호자 전화번호');
+    await tap(tester, '번호 지우기');
+    await tap(tester, '홈');
+    expect(find.text('보호자 번호 등록'), findsOneWidget);
   });
 
-  testWidgets('the demo-tag button returns from the reader to confirmation', (
+  testWidgets('registration forms write the schedule to the home screen', (
     tester,
   ) async {
-    await tester.pumpWidget(const YaksonApp(links: Stream.empty()));
+    await open(tester);
+    await tap(tester, '약 등록하기');
+    await tap(tester, '약 저장');
+    expect(find.text('약 이름을 적어 주세요.'), findsOneWidget);
+    expect(find.text('복용 시간을 한 개 이상 추가해 주세요.'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextFormField).first, '등록 테스트 약');
+    await tap(tester, '복용 시간 추가');
+    await tap(tester, '확인');
+    await tap(tester, '약 저장');
+    expect(find.text('약 먹었어요'), findsOneWidget);
+    expect(find.text('등록 테스트 약'), findsWidgets);
+  });
+
+  testWidgets('pick and record one of two medicines at the same time', (
+    tester,
+  ) async {
+    MedicineDraft draft(String name) =>
+        (name: name, note: '', times: [(id: null, minute: 510)]);
+    final book = const DoseBook()
+        .saveMedicine(draft('예시 가'), now)
+        .saveMedicine(draft('예시 나'), now);
+    final prefs = YaksonPreferences();
+    await prefs.writeBook(book);
+    await open(tester);
+
+    await tap(tester, '약 먹었어요');
+    expect(find.text('먹은 약을 선택해 주세요'), findsOneWidget);
+    final dialog = find.byType(AlertDialog);
+    final one = find.descendant(of: dialog, matching: find.text('예시 가 기록'));
+    await tester.ensureVisible(one);
+    await tester.tap(one);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('내 약통'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('약통 태그 읽기'));
-    await tester.pumpAndSettle();
-    await tester.scrollUntilVisible(find.text('예시 태그로 체험').hitTestable(), 150);
-    await tester.tap(find.text('예시 태그로 체험'));
-    await tester.pumpAndSettle();
-    expect(find.text('예시 복약 기록을\n남겨 주세요'), findsOneWidget);
-    expect(find.text('예시 태그로 체험'), findsNothing);
+
+    final saved = (await prefs.read()).book;
+    expect(saved.history.values.map((dose) => dose.name), ['예시 가']);
+    expect(saved.onDay(now).map((dose) => dose.status(now)), [
+      DoseStatus.taken,
+      DoseStatus.scheduled,
+    ]);
   });
 
   testWidgets(
-    'a system link dismisses the reader before opening confirmation',
+    'corruption recovery clears only medicine data after confirmation',
     (tester) async {
-      final links = StreamController<Uri>();
-      addTearDown(links.close);
-      await tester.pumpWidget(YaksonApp(links: links.stream));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('내 약통'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('약통 태그 읽기'));
-      await tester.pumpAndSettle();
-      links.add(Uri.parse('https://yakson.example/tag/demo-pillbox'));
-      await tester.pumpAndSettle();
-      expect(find.text('예시 복약 기록을\n남겨 주세요'), findsOneWidget);
-      expect(find.text('예시 태그로 체험'), findsNothing);
+      final legacy = SharedPreferencesAsync();
+      await legacy.setString(DataSection.name.key, '보라님');
+      await legacy.setString(DataSection.medication.key, '{invalid');
+      final prefs = YaksonPreferences();
+      await prefs.writeGuardian(const Guardian('딸', '01000000000'));
+      await open(tester);
+      expect(find.text('등록한 약과 복약 기록 데이터가 손상됐어요.'), findsOneWidget);
+      await tap(tester, '손상된 데이터 초기화');
+      await tap(tester, '취소');
+      expect(await legacy.getString(DataSection.medication.key), '{invalid');
+      await tap(tester, '손상된 데이터 초기화');
+      await tap(tester, '초기화');
+      expect(find.text('보라님, 좋은 아침이에요'), findsOneWidget);
+      expect(find.text('딸에게 전화'), findsOneWidget);
+      expect(await legacy.getString(DataSection.medication.key), isNull);
     },
   );
+
+  testWidgets('restore settings and reach actions with large text', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 560);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final calls = <String>[];
+    await open(
+      tester,
+      dial: (number) async {
+        calls.add(number);
+        return true;
+      },
+    );
+
+    final emergency = find.text('도와주세요\n119 전화');
+    await tester.scrollUntilVisible(emergency.hitTestable(), 130);
+    await tester.tap(emergency);
+    await tester.pumpAndSettle();
+    expect(calls, ['119']);
+    expect(tester.takeException(), isNull);
+  });
 }
