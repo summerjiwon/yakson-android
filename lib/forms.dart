@@ -66,8 +66,21 @@ class _MedicineFormState extends State<MedicineForm> {
     for (final schedule in widget.medicine?.schedules ?? <MedicationSchedule>[])
       (id: schedule.id, minute: schedule.minute),
   ];
+  late DateTime? _refill = widget.medicine?.refill;
   String? _timeError;
   bool _saving = false;
+
+  Future<void> _pickRefill() async {
+    final today = calendarDay(widget.now());
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _refill ?? calendarDay(today, 30),
+      firstDate: calendarDay(today, -30),
+      lastDate: calendarDay(today, 365),
+      helpText: '약이 떨어지는 날',
+    );
+    if (picked != null && mounted) setState(() => _refill = picked);
+  }
 
   Future<void> _pick([int? index]) async {
     final previous = index == null ? null : _times[index].minute;
@@ -108,6 +121,7 @@ class _MedicineFormState extends State<MedicineForm> {
       name: _name.text.trim(),
       note: _note.text.trim(),
       times: List.of(_times),
+      refill: _refill,
     ));
     if (!mounted) return;
     if (saved) {
@@ -209,6 +223,35 @@ class _MedicineFormState extends State<MedicineForm> {
             background: YaksonColor.brandSubtle,
             foreground: YaksonColor.brandStrong,
             onPressed: _saving ? null : _pick,
+          ),
+          const SizedBox(height: 18),
+          Text('약 떨어지는 날 (선택)', style: type(22, w: FontWeight.w800)),
+          const SizedBox(height: 4),
+          Text(
+            _refill == null
+                ? '정하면 3일 전부터 재처방을 알려 드려요.'
+                : '${_refill!.year}년 ${_refill!.month}월 ${_refill!.day}일',
+            style: type(18, c: YaksonColor.secondary),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              TextButton(
+                style: TextButton.styleFrom(minimumSize: const Size(56, 56)),
+                onPressed: _saving ? null : _pickRefill,
+                child: Text(_refill == null ? '날짜 정하기' : '날짜 바꾸기'),
+              ),
+              if (_refill != null)
+                TextButton(
+                  style: TextButton.styleFrom(minimumSize: const Size(56, 56)),
+                  onPressed: _saving
+                      ? null
+                      : () => setState(() => _refill = null),
+                  child: const Text('날짜 지우기'),
+                ),
+            ],
           ),
           const SizedBox(height: 14),
           TextFormField(

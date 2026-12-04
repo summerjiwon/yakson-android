@@ -2,7 +2,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'boogi.dart';
+import 'boogi_ui.dart';
 import 'dose.dart';
+import 'health.dart';
 import 'tokens.dart';
 
 const _weekdays = ['월', '화', '수', '목', '금', '토', '일'];
@@ -20,7 +23,10 @@ class SeniorHome extends StatelessWidget {
     required this.onGuardian,
     required this.onEmergency,
     required this.onRecord,
-    this.recordedMedicine,
+    required this.boogi,
+    required this.line,
+    this.onVoice,
+    this.refills = const [],
   });
 
   final DateTime now;
@@ -33,7 +39,12 @@ class SeniorHome extends StatelessWidget {
   final VoidCallback onGuardian;
   final VoidCallback onEmergency;
   final ValueChanged<List<Dose>> onRecord;
-  final String? recordedMedicine;
+  final BoogiState boogi;
+  final BoogiLine line;
+  final VoidCallback? onVoice;
+
+  /// Medicines running out soon, with days left.
+  final List<(String, int)> refills;
 
   @override
   Widget build(BuildContext context) {
@@ -42,48 +53,43 @@ class SeniorHome extends StatelessWidget {
         ? const <Dose>[]
         : upcoming.where((dose) => dose.due == next.due).toList();
     final recordable = group.where((dose) => dose.canRecord(now)).toList();
-    final recorded = recordedMedicine;
     return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
             children: [
               Text(
                 '${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일',
                 style: type(18, c: YaksonColor.secondary),
               ),
-              Text(
-                '$name, ${now.hour < 12 ? '좋은 아침이에요' : '안녕하세요'}',
-                style: type(28, w: FontWeight.w800),
-              ),
+              CoinChip(state: boogi),
             ],
           ),
         ),
-        if (recorded != null) ...[
-          Semantics(
-            liveRegion: true,
-            child: CardSurface(
-              radius: 22,
-              padding: const EdgeInsets.all(20),
-              child: Row(
-                children: [
-                  CircleAvatar(
-                    radius: 18,
-                    backgroundColor: YaksonColor.brand,
-                    child: figmaIcon('saved_imgiconcheck', 22),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      '$recorded 기록했어요',
-                      style: type(18, w: FontWeight.w800),
-                    ),
-                  ),
-                ],
-              ),
+        BoogiSays(
+          line: line,
+          title: '$name, ${now.hour < 12 ? '좋은 아침이에요' : '안녕하세요'}',
+          onVoice: onVoice,
+        ),
+        const SizedBox(height: 12),
+        for (final (name, days) in refills) ...[
+          CardSurface(
+            radius: 22,
+            color: YaksonColor.warningSubtle,
+            padding: const EdgeInsets.all(20),
+            child: Text(
+              days < 0
+                  ? '$name: 약이 떨어졌어요. 병원·약국 방문을 챙겨 주세요.'
+                  : days == 0
+                  ? '$name: 오늘 약이 떨어져요. 재처방을 챙겨 주세요.'
+                  : '$name: $days일 뒤 약이 떨어져요. 병원·약국 방문을 챙겨 주세요.',
+              style: type(19, w: FontWeight.w800, c: YaksonColor.warningText),
             ),
           ),
           const SizedBox(height: 12),
@@ -328,6 +334,11 @@ class DoseRow extends StatelessWidget {
         '놓침 · ${_shortTime(dose.due)}',
         YaksonColor.warningText,
       ),
+      DoseStatus.unsure => (
+        YaksonColor.warningSubtle,
+        '기억 안 남 · 확인 필요',
+        YaksonColor.warningText,
+      ),
       DoseStatus.scheduled => (
         isNext ? YaksonColor.brand : YaksonColor.neutral,
         _shortTime(dose.due),
@@ -451,6 +462,11 @@ class MedicineList extends StatelessWidget {
                     : '일정 중지됨',
                 style: type(18, c: YaksonColor.secondary),
               ),
+              if (medicine.refill case final DateTime refill)
+                Text(
+                  '약 떨어지는 날 ${refill.month}월 ${refill.day}일',
+                  style: type(18, c: YaksonColor.secondary),
+                ),
               if (medicine.note.isNotEmpty)
                 Text(medicine.note, style: type(18)),
               const SizedBox(height: 12),
@@ -487,20 +503,55 @@ class FamilyPage extends StatelessWidget {
     super.key,
     required this.name,
     required this.now,
-    required this.doses,
+    required this.book,
+    required this.health,
     required this.onSettings,
   });
 
   final String name;
   final DateTime now;
-  final List<Dose> doses;
+  final DoseBook book;
+  final HealthLog health;
   final VoidCallback onSettings;
 
   @override
   Widget build(BuildContext context) {
+    final doses = book.onDay(now);
     final taken = doses
         .where((dose) => dose.status(now) == DoseStatus.taken)
         .length;
+    final unsure = [
+      for (var offset = -6; offset <= 0; offset++)
+        ...book
+            .onDay(calendarDay(now, offset))
+            .where((dose) => dose.status(now) == DoseStatus.unsure),
+    ];
+    var weekTaken = 0;
+    var weekSettled = 0;
+    for (var offset = -6; offset <= 0; offset++) {
+      final tally = book.tally(calendarDay(now, offset), now);
+      weekTaken += tally.taken;
+      weekSettled += tally.settled;
+    }
+    final symptoms = health.latest(
+      now,
+      (day) => day.symptoms.isEmpty ? null : day.symptoms,
+      range: 7,
+    );
+    final pressure = health.latest(
+      now,
+      (day) => day.systolic == null ? null : '${day.systolic}/${day.diastolic}',
+    );
+    final glucose = health.latest(now, (day) => day.glucose);
+    final weight = health.latest(now, (day) => day.weight);
+    final refills = [
+      for (final medicine in book.medicines)
+        if (medicine.daysLeft(now) case final int days when days <= 3)
+          (medicine.name, days),
+    ];
+    String when(String key) => key == dayKey(now)
+        ? '오늘'
+        : '${int.parse(key.substring(5, 7))}월 ${int.parse(key.substring(8))}일';
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -508,6 +559,55 @@ class FamilyPage extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           child: Text('$name · 가족 화면', style: type(28, w: FontWeight.w800)),
         ),
+        if (unsure.isNotEmpty || symptoms != null || refills.isNotEmpty) ...[
+          CardSurface(
+            color: YaksonColor.warningSubtle,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  '확인이 필요해요',
+                  style: type(
+                    22,
+                    w: FontWeight.w800,
+                    c: YaksonColor.warningText,
+                  ),
+                ),
+                for (final dose in unsure)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      '${when(dayKey(dose.due))} ${clockText(dose.due)} '
+                      '${dose.name}: 먹었는지 기억이 안 난다고 했어요. '
+                      '약 개수로 확인하고, 더 먹지 않도록 도와주세요.',
+                      style: type(18, c: YaksonColor.body),
+                    ),
+                  ),
+                if (symptoms case (final key, final list))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      '${when(key)} 불편한 곳: '
+                      '${list.map((item) => item.label).join(', ')}. '
+                      '약사와 상담을 권해 주세요.',
+                      style: type(18, c: YaksonColor.body),
+                    ),
+                  ),
+                for (final (medicine, days) in refills)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      days < 0
+                          ? '$medicine: 약이 떨어졌어요.'
+                          : '$medicine: $days일 뒤 약이 떨어져요.',
+                      style: type(18, c: YaksonColor.body),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         CardSurface(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -517,6 +617,15 @@ class FamilyPage extends StatelessWidget {
                 '$taken / ${doses.length}회',
                 style: type(40, w: FontWeight.w800),
               ),
+              if (weekSettled > 0)
+                Text(
+                  '최근 7일 복약률 ${(weekTaken * 100 / weekSettled).round()}%',
+                  style: type(
+                    19,
+                    w: FontWeight.w700,
+                    c: YaksonColor.brandStrong,
+                  ),
+                ),
               const SizedBox(height: 8),
               Text(
                 '이 기기에 저장한 기록이에요.',
@@ -526,6 +635,43 @@ class FamilyPage extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: DoseRow(dose: dose, now: now, index: index + 1),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        CardSurface(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('최근 건강 수치', style: type(22, w: FontWeight.w800)),
+              const SizedBox(height: 8),
+              for (final (label, value) in [
+                (
+                  '혈압',
+                  pressure == null
+                      ? null
+                      : '${pressure.$2} mmHg (${when(pressure.$1)})',
+                ),
+                (
+                  '혈당',
+                  glucose == null
+                      ? null
+                      : '${glucose.$2} mg/dL (${when(glucose.$1)})',
+                ),
+                (
+                  '체중',
+                  weight == null
+                      ? null
+                      : '${weight.$2} kg (${when(weight.$1)})',
+                ),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Text(
+                    '$label  ${value ?? '기록 없음'}',
+                    style: type(19, c: YaksonColor.body),
+                  ),
                 ),
             ],
           ),

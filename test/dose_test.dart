@@ -2,8 +2,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:yakson_care/dose.dart';
 import 'package:yakson_care/preferences.dart';
 
-MedicineDraft draft(String name, int minute, {int? scheduleId}) =>
-    (name: name, note: '', times: [(id: scheduleId, minute: minute)]);
+MedicineDraft draft(String name, int minute, {int? scheduleId}) => (
+  name: name,
+  note: '',
+  times: [(id: scheduleId, minute: minute)],
+  refill: null,
+);
 
 void main() {
   final due = DateTime(2026, 12, 2, 8, 30);

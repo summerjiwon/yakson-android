@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'boogi.dart';
 import 'dose.dart';
+import 'health.dart';
 
 String? normalizedPhone(String input) {
   final number = input.replaceAll(RegExp(r'[\s-]+'), '');
@@ -31,7 +33,9 @@ class Guardian {
 enum DataSection {
   medication('yakson.regimen.v1', '등록한 약과 복약 기록'),
   guardian('yakson.guardian.v1', '보호자 전화번호와 호칭'),
-  name('yakson.demo.display_name', '내 이름·호칭');
+  name('yakson.demo.display_name', '내 이름·호칭'),
+  boogi('yakson.boogi.v1', '부기 키우기와 코인'),
+  health('yakson.health.v1', '건강 기록');
 
   const DataSection(this.key, this.label);
 
@@ -48,7 +52,16 @@ class DamagedSection implements Exception {
 class YaksonPreferences {
   final _prefs = SharedPreferencesAsync();
 
-  Future<({DoseBook book, Guardian? guardian, String name})> read() async {
+  Future<
+    ({
+      DoseBook book,
+      Guardian? guardian,
+      String name,
+      BoogiState boogi,
+      HealthLog health,
+    })
+  >
+  read() async {
     final values = await _prefs.getAll(
       allowList: DataSection.values.map((section) => section.key).toSet(),
     );
@@ -66,6 +79,18 @@ class YaksonPreferences {
         (raw) => Guardian.fromJson(jsonDecode(raw) as Map<String, dynamic>),
       ),
       name: _read(values, DataSection.name, '', (raw) => raw.trim()),
+      boogi: _read(
+        values,
+        DataSection.boogi,
+        const BoogiState(),
+        (raw) => BoogiState.fromJson(jsonDecode(raw) as Map<String, dynamic>),
+      ),
+      health: _read(
+        values,
+        DataSection.health,
+        const HealthLog(),
+        (raw) => HealthLog.fromJson(jsonDecode(raw) as Map<String, dynamic>),
+      ),
     );
   }
 
@@ -98,6 +123,12 @@ class YaksonPreferences {
 
   Future<void> writeName(String name) =>
       _prefs.setString(DataSection.name.key, name);
+
+  Future<void> writeBoogi(BoogiState boogi) =>
+      _prefs.setString(DataSection.boogi.key, jsonEncode(boogi.toJson()));
+
+  Future<void> writeHealth(HealthLog health) =>
+      _prefs.setString(DataSection.health.key, jsonEncode(health.toJson()));
 
   Future<void> reset(DataSection section) => _prefs.remove(section.key);
 }

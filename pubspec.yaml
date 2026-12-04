@@ -12,6 +12,7 @@ dependencies:
   flutter_localizations:
     sdk: flutter
   flutter_svg: ^2.2.4
+  flutter_tts: ^4.2.5
   shared_preferences: ^2.5.4
 
 dev_dependencies:
@@ -24,6 +25,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/figma/
+    - assets/boogi/
   fonts:
     - family: Inter
       fonts:

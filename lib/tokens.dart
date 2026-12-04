@@ -22,6 +22,11 @@ abstract final class YaksonColor {
   static const secondary = Color(0xFF4E5968);
   static const tertiary = Color(0xFF6B7684);
   static const onColor = surface;
+
+  // 부기 brand accents.
+  static const boogi = Color(0xFFFFD400);
+  static const boogiSubtle = Color(0xFFFFF7CC);
+  static const boogiText = Color(0xFF6B5600);
 }
 
 TextStyle type(

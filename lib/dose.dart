@@ -14,7 +14,12 @@ DateTime _at(DateTime day, int minute) =>
     DateTime(day.year, day.month, day.day, minute ~/ 60, minute % 60);
 
 typedef TimeDraft = ({int? id, int minute});
-typedef MedicineDraft = ({String name, String note, List<TimeDraft> times});
+typedef MedicineDraft = ({
+  String name,
+  String note,
+  List<TimeDraft> times,
+  DateTime? refill,
+});
 
 class MedicationSchedule {
   const MedicationSchedule(this.id, this.minute, this.firstDay);
@@ -49,6 +54,7 @@ class Medicine {
     this.note,
     this.schedules, {
     this.active = true,
+    this.refill,
   });
 
   final int id;
@@ -56,6 +62,16 @@ class Medicine {
   final String note;
   final List<MedicationSchedule> schedules;
   final bool active;
+
+  /// The day the current supply runs out, for refill and revisit reminders.
+  final DateTime? refill;
+
+  /// Days of supply left, or null when no refill day is set.
+  int? daysLeft(DateTime now) {
+    final day = refill;
+    if (day == null || !active) return null;
+    return calendarDay(day).difference(calendarDay(now)).inHours ~/ 24;
+  }
 
   factory Medicine.fromJson(Map<String, dynamic> json) => Medicine(
     json['id'] as int,
@@ -67,6 +83,10 @@ class Medicine {
         )
         .toList(),
     active: json['active'] as bool,
+    refill: switch (json['refill']) {
+      final String day => DateTime.parse(day),
+      _ => null,
+    },
   );
 
   Map<String, Object> toJson() => {
@@ -75,10 +95,11 @@ class Medicine {
     'note': note,
     'schedules': schedules.map((item) => item.toJson()).toList(),
     'active': active,
+    'refill': ?refill?.toIso8601String(),
   };
 }
 
-enum DoseStatus { scheduled, taken, missed }
+enum DoseStatus { scheduled, taken, missed, unsure }
 
 class Dose {
   const Dose(
@@ -88,6 +109,7 @@ class Dose {
     this.note,
     this.due, {
     this.takenAt,
+    this.unsureAt,
     this.closed = false,
   });
 
@@ -97,6 +119,9 @@ class Dose {
   final String note;
   final DateTime due;
   final DateTime? takenAt;
+
+  /// When the person said they could not remember taking it.
+  final DateTime? unsureAt;
   final bool closed;
 
   // A daily schedule retains its identity when its time is edited.
@@ -106,6 +131,7 @@ class Dose {
 
   DoseStatus status(DateTime now) {
     if (takenAt != null) return DoseStatus.taken;
+    if (unsureAt != null) return DoseStatus.unsure;
     if (closed || now.isAfter(end)) return DoseStatus.missed;
     return DoseStatus.scheduled;
   }
@@ -116,11 +142,15 @@ class Dose {
   Dose recorded(DateTime now) =>
       Dose(medicineId, scheduleId, name, note, due, takenAt: now);
 
+  Dose markedUnsure(DateTime now) =>
+      Dose(medicineId, scheduleId, name, note, due, unsureAt: now);
+
   Dose archiveMiss() =>
       Dose(medicineId, scheduleId, name, note, due, closed: true);
 
   factory Dose.fromJson(Map<String, dynamic> json) {
     final taken = json['recordedAt'] as String?;
+    final unsure = json['unsureAt'] as String?;
     return Dose(
       json['medicineId'] as int,
       json['scheduleId'] as int,
@@ -128,6 +158,7 @@ class Dose {
       json['note'] as String,
       DateTime.parse(json['scheduledAt'] as String),
       takenAt: taken == null ? null : DateTime.parse(taken),
+      unsureAt: unsure == null ? null : DateTime.parse(unsure),
       closed: json['closed'] as bool,
     );
   }
@@ -139,6 +170,7 @@ class Dose {
     'note': note,
     'scheduledAt': due.toIso8601String(),
     'recordedAt': takenAt?.toIso8601String(),
+    'unsureAt': ?unsureAt?.toIso8601String(),
     'closed': closed,
     if (takenAt != null) 'method': 'manual',
   };
@@ -231,7 +263,13 @@ class DoseBook {
       schedules.add(MedicationSchedule(old?.id ?? id++, time.minute, firstDay));
     }
     schedules.sort((a, b) => a.minute.compareTo(b.minute));
-    final updated = Medicine(medicineId, draft.name, draft.note, schedules);
+    final updated = Medicine(
+      medicineId,
+      draft.name,
+      draft.note,
+      schedules,
+      refill: draft.refill,
+    );
     return DoseBook(
       medicines: [
         for (final medicine in medicines)
@@ -253,6 +291,7 @@ class DoseBook {
             entry.note,
             entry.schedules,
             active: false,
+            refill: entry.refill,
           )
         else
           entry,
@@ -261,14 +300,41 @@ class DoseBook {
     nextId: nextId,
   );
 
-  DoseBook record(String key, DateTime now) {
+  DoseBook record(String key, DateTime now) => _resolve(key, now, true);
+
+  /// Keeps an honest "I can't remember" answer instead of guessing.
+  DoseBook markUnsure(String key, DateTime now) => _resolve(key, now, false);
+
+  DoseBook _resolve(String key, DateTime now, bool taken) {
     final dose = near(now).where((item) => item.key == key).firstOrNull;
     if (dose == null || !dose.canRecord(now)) return this;
     return DoseBook(
       medicines: medicines,
-      history: {...history, key: dose.recorded(now)},
+      history: {
+        ...history,
+        key: taken ? dose.recorded(now) : dose.markedUnsure(now),
+      },
       nextId: nextId,
     );
+  }
+
+  /// Taken doses out of the doses already settled on [day].
+  ({int taken, int settled, int total}) tally(DateTime day, DateTime now) {
+    var taken = 0;
+    var settled = 0;
+    final doses = onDay(day);
+    for (final dose in doses) {
+      switch (dose.status(now)) {
+        case DoseStatus.taken:
+          taken++;
+          settled++;
+        case DoseStatus.missed || DoseStatus.unsure:
+          settled++;
+        case DoseStatus.scheduled:
+          break;
+      }
+    }
+    return (taken: taken, settled: settled, total: doses.length);
   }
 
   Map<String, Dose> _preserveMissed(int medicineId, DateTime now) => {

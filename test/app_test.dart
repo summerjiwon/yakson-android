@@ -4,7 +4,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:yakson_care/boogi.dart';
 import 'package:yakson_care/dose.dart';
+import 'package:yakson_care/health.dart';
 import 'package:yakson_care/main.dart';
 import 'package:yakson_care/preferences.dart';
 
@@ -24,10 +26,14 @@ void main() {
         InMemorySharedPreferencesAsync.empty();
   });
 
+  final spoken = <String>[];
+  setUp(spoken.clear);
+
   Future<void> open(
     WidgetTester tester, {
     DialPhone? dial,
     bool useCurrentView = false,
+    DateTime Function()? clock,
   }) async {
     if (!useCurrentView) {
       tester.view.devicePixelRatio = 1;
@@ -35,13 +41,35 @@ void main() {
       addTearDown(tester.view.resetDevicePixelRatio);
       addTearDown(tester.view.resetPhysicalSize);
     }
-    await tester.pumpWidget(YaksonApp(now: () => now, dial: dial));
+    await tester.pumpWidget(
+      YaksonApp(
+        now: clock ?? () => now,
+        dial: dial,
+        speak: (text) async => spoken.add(text),
+      ),
+    );
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> reveal(WidgetTester tester, Finder finder) async {
+    if (finder.evaluate().isNotEmpty) return;
+    await tester.scrollUntilVisible(
+      finder,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+  }
+
+  Future<void> top(WidgetTester tester) async {
+    await tester.drag(find.byType(Scrollable).first, const Offset(0, 2000));
     await tester.pumpAndSettle();
   }
 
   Future<void> tap(WidgetTester tester, String label) async {
     final button = find.text(label);
+    await reveal(tester, button);
     await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
     await tester.tap(button);
     await tester.pumpAndSettle();
   }
@@ -59,6 +87,7 @@ void main() {
     );
     expect(find.text('등록한 약이 없어요'), findsOneWidget);
     expect(find.text('약 등록하기'), findsOneWidget);
+    await reveal(tester, find.text('보호자 번호 등록'));
     expect(find.text('보호자 번호 등록'), findsOneWidget);
     expect(find.text('가족 화면'), findsOneWidget);
     expect(find.text('내 약통'), findsOneWidget);
@@ -118,6 +147,7 @@ void main() {
     await tap(tester, '번호 지우기');
     await tap(tester, '뒤로');
     await tap(tester, '홈');
+    await reveal(tester, find.text('보호자 번호 등록'));
     expect(find.text('보호자 번호 등록'), findsOneWidget);
   });
 
@@ -142,7 +172,7 @@ void main() {
     tester,
   ) async {
     MedicineDraft draft(String name) =>
-        (name: name, note: '', times: [(id: null, minute: 510)]);
+        (name: name, note: '', times: [(id: null, minute: 510)], refill: null);
     final book = const DoseBook()
         .saveMedicine(draft('예시 가'), now)
         .saveMedicine(draft('예시 나'), now);
@@ -153,7 +183,7 @@ void main() {
     await tap(tester, '약 먹었어요');
     expect(find.text('먹은 약을 선택해 주세요'), findsOneWidget);
     final dialog = find.byType(AlertDialog);
-    final one = find.descendant(of: dialog, matching: find.text('예시 가 기록'));
+    final one = find.descendant(of: dialog, matching: find.text('예시 가 먹었어요'));
     await tester.ensureVisible(one);
     await tester.tap(one);
     await tester.pumpAndSettle();
@@ -182,6 +212,7 @@ void main() {
       await tap(tester, '손상된 데이터 초기화');
       await tap(tester, '초기화');
       expect(find.text('보라님, 좋은 아침이에요'), findsOneWidget);
+      await reveal(tester, find.text('딸에게 전화'));
       expect(find.text('딸에게 전화'), findsOneWidget);
       expect(await legacy.getString(DataSection.medication.key), isNull);
     },
@@ -211,6 +242,184 @@ void main() {
     await tester.tap(emergency);
     await tester.pumpAndSettle();
     expect(calls, ['119']);
+    expect(tester.takeException(), isNull);
+  });
+
+  Future<YaksonPreferences> oneMedicine({int minute = 510}) async {
+    final prefs = YaksonPreferences();
+    await prefs.writeBook(
+      const DoseBook().saveMedicine((
+        name: '혈압약',
+        note: '',
+        times: [(id: null, minute: minute)],
+        refill: null,
+      ), now),
+    );
+    return prefs;
+  }
+
+  testWidgets('taking a dose pays coins and 부기 praises aloud', (tester) async {
+    final prefs = await oneMedicine();
+    await open(tester);
+    expect(find.text('Lv.1 · 코인 0'), findsOneWidget);
+
+    await tap(tester, '약 먹었어요');
+    expect(find.text('기억이 안 나요'), findsOneWidget);
+    await tap(tester, '먹었어요');
+
+    final saved = await prefs.read();
+    expect(saved.book.onDay(now).single.status(now), DoseStatus.taken);
+    final paid = BoogiState.dosePay + Mission.allDoses.coins;
+    expect(saved.boogi.coins, paid);
+    expect(saved.boogi.claimedToday(Mission.allDoses, now), isTrue);
+    await top(tester);
+    expect(find.text('Lv.1 · 코인 $paid'), findsOneWidget);
+    expect(spoken.last, contains('혈압약 잘 드셨어요'));
+    expect(find.textContaining('오늘 약을 모두 드셨어요'), findsOneWidget);
+  });
+
+  testWidgets('an unsure answer warns against an extra dose and pays nothing', (
+    tester,
+  ) async {
+    final prefs = await oneMedicine();
+    await prefs.writeGuardian(const Guardian('딸', '01000000000'));
+    final calls = <String>[];
+    await open(
+      tester,
+      dial: (number) async {
+        calls.add(number);
+        return true;
+      },
+    );
+    await tap(tester, '약 먹었어요');
+    await tap(tester, '기억이 안 나요');
+    expect(find.text('약을 더 드시지 마세요'), findsOneWidget);
+    await tap(tester, '딸에게 확인 전화');
+    expect(calls, ['01000000000']);
+
+    final saved = await prefs.read();
+    expect(saved.book.onDay(now).single.status(now), DoseStatus.unsure);
+    expect(saved.boogi.coins, 0);
+    await tap(tester, '가족 화면');
+    expect(find.text('확인이 필요해요'), findsOneWidget);
+    expect(find.text('기억 안 남 · 확인 필요'), findsOneWidget);
+  });
+
+  testWidgets('not yet keeps the dose open', (tester) async {
+    final prefs = await oneMedicine();
+    await open(tester);
+    await tap(tester, '약 먹었어요');
+    await tap(tester, '아직 안 먹었어요');
+    final saved = await prefs.read();
+    expect(saved.book.onDay(now).single.status(now), DoseStatus.scheduled);
+    expect(find.text('약 먹었어요'), findsOneWidget);
+  });
+
+  testWidgets('부기 calls when a dose time arrives with the app open', (
+    tester,
+  ) async {
+    await oneMedicine(minute: 600);
+    var clock = now;
+    await open(tester, clock: () => clock);
+    expect(find.text('부기의 복약 알림'), findsNothing);
+    clock = DateTime(2026, 12, 2, 9, 0);
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.text('부기의 복약 알림'), findsOneWidget);
+    expect(spoken.last, contains('혈압약 드실 시간이에요'));
+    await tap(tester, '먹었어요');
+    expect(find.text('부기의 복약 알림'), findsNothing);
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.text('부기의 복약 알림'), findsNothing);
+  });
+
+  testWidgets('grow 부기 with attendance, care and a new outfit', (tester) async {
+    final prefs = YaksonPreferences();
+    await prefs.writeBoogi(const BoogiState(coins: 65));
+    await open(tester);
+    await tap(tester, '부기');
+    await tap(tester, '출석 체크\n코인 ${Mission.attendance.coins}개');
+    expect(find.text('출석 완료'), findsOneWidget);
+    await tap(tester, '쓰다듬기\n오늘 0/5');
+    await top(tester);
+    expect(find.text('헤헤, 기분 좋아요!'), findsOneWidget);
+    await tap(tester, '밥 주기\n코인 10개');
+    await top(tester);
+    expect(find.text('냠냠, 맛있어요! 고마워요.'), findsOneWidget);
+
+    await tap(tester, '부기 옷 가게');
+    await tap(tester, '한복 사기');
+    expect(find.text('입는 중'), findsOneWidget);
+    final saved = (await prefs.read()).boogi;
+    expect(saved.outfit, 'hanbok');
+    expect(saved.coins, 65 + Mission.attendance.coins - 10 - 60);
+    expect(saved.on(now).affection, 1);
+  });
+
+  testWidgets('health records save and pay the health missions', (
+    tester,
+  ) async {
+    final prefs = YaksonPreferences();
+    await open(tester);
+    await tap(tester, '건강');
+    expect(find.text('12월 복약 달력'), findsOneWidget);
+    for (var cup = 0; cup < 6; cup++) {
+      final plus = find.byTooltip('물 늘리기');
+      await tester.ensureVisible(plus);
+      await tester.tap(plus);
+      await tester.pumpAndSettle();
+    }
+    expect(find.text('6컵'), findsOneWidget);
+    final saved = await prefs.read();
+    expect(saved.health.on(now).water, 6);
+    expect(saved.boogi.claimedToday(Mission.water, now), isTrue);
+    expect(saved.boogi.claimedToday(Mission.health, now), isTrue);
+
+    await tap(tester, '불편한 곳 체크하기');
+    await tap(tester, '예');
+    for (var i = 1; i < Symptom.values.length; i++) {
+      await tap(tester, '아니요');
+    }
+    expect(find.textContaining('오늘 불편한 곳: 어지러움'), findsOneWidget);
+    expect((await prefs.read()).health.on(now).symptoms, {Symptom.dizzy});
+  });
+
+  testWidgets('every tab lays out with large text on a small screen', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 560);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await oneMedicine();
+    await YaksonPreferences().writeBoogi(const BoogiState(coins: 500));
+    await open(tester, useCurrentView: true);
+    for (final tab in ['부기', '건강', '내 약통', '홈']) {
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+      final list = find.byType(Scrollable).first;
+      for (var i = 0; i < 12; i++) {
+        await tester.drag(list, const Offset(0, -400));
+        await tester.pump();
+      }
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull, reason: tab);
+    }
+    await tester.tap(find.text('부기'));
+    await tester.pumpAndSettle();
+    await tap(tester, '부기 옷 가게');
+    for (var i = 0; i < 12; i++) {
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -400));
+      await tester.pump();
+    }
+    expect(tester.takeException(), isNull);
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('가족 화면'));
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 }
