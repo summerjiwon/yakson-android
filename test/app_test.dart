@@ -584,6 +584,38 @@ void main() {
     expect(spoken.last, contains('"오늘 날씨 좋다"라고 들었어요'));
   });
 
+  testWidgets('"부기야" mode listens as soon as the app opens', (tester) async {
+    final prefs = await oneMedicine();
+    heard.add('부기야 약 먹었어');
+    await open(tester);
+    expect(heard, hasLength(1), reason: 'off by default');
+    heard.clear();
+    await tester.pumpWidget(const SizedBox());
+
+    await prefs.writeBoogi(const BoogiState(wake: true));
+    heard.add('부기야 약 먹었어');
+    await open(tester);
+    expect(heard, isEmpty);
+    expect(
+      (await prefs.read()).book.onDay(now).single.status(now),
+      DoseStatus.taken,
+    );
+
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    heard.add('물 한 잔 마셨어');
+    await tester.pumpAndSettle();
+    expect((await prefs.read()).health.on(now).water, 1);
+  });
+
   testWidgets('부기 AI chat sends a safe, short request with the saved key', (
     tester,
   ) async {
@@ -691,6 +723,8 @@ void main() {
     expect(report['format'], 'boogi-report-v1');
     expect(report['participant'], startsWith('BG-'));
     expect(shared.single, isNot(contains('secret-key')));
+    expect(report['boogi']['points'], 0);
+    expect(report['nickname'], isNull);
     expect(shared.single, isNot(contains('보라')));
     expect(shared.single, isNot(contains('01000000000')));
     expect((await prefs.read()).settings.participant, report['participant']);

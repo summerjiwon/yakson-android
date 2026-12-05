@@ -219,6 +219,79 @@ void main() {
     await expectLater(blocked, throwsA(isA<AiException>()));
   });
 
+  test('reward points only grow and count from Monday', () {
+    final monday = DateTime(2026, 11, 30, 9);
+    var state = const BoogiState()
+        .claim(Mission.attendance, monday.subtract(const Duration(days: 1)))
+        .claim(Mission.attendance, monday)
+        .rewardDose('a/2026-12-02', now);
+    expect(state.points, 30);
+    expect(state.coins, 30);
+    expect(state.weekPoints(now), 20, reason: 'Sunday is last week');
+    state = state.feed(now);
+    expect(state.coins, 20);
+    expect(state.points, 30);
+    final copy = BoogiState.fromJson(state.copyWith(wake: true).toJson());
+    expect((copy.points, copy.weekPoints(now), copy.wake), (30, 20, true));
+    final legacy = Map<String, dynamic>.of(state.toJson())
+      ..remove('points')
+      ..remove('earned')
+      ..remove('wake');
+    final old = BoogiState.fromJson(legacy);
+    expect(old.points, 0);
+    expect(old.earned, isEmpty);
+    expect(old.wake, isFalse);
+  });
+
+  test('a busy Gemini model is retried, then the fallback is used', () async {
+    final hits = <String>[];
+    final waits = <Duration>[];
+    var busy = 2;
+    final ai = BoogiAi(
+      'k',
+      wait: (delay) async => waits.add(delay),
+      client: MockClient((request) async {
+        hits.add(request.url.path);
+        if (busy-- > 0) return http.Response('{"error":{}}', 503);
+        return http.Response.bytes(
+          utf8.encode(
+            jsonEncode({
+              'candidates': [
+                {
+                  'content': {
+                    'parts': [
+                      {'text': '안녕하세요'},
+                    ],
+                  },
+                },
+              ],
+            }),
+          ),
+          200,
+        );
+      }),
+    );
+    expect(await ai.chat([(fromUser: true, text: '안녕')], today: ''), '안녕하세요');
+    expect(hits, hasLength(3));
+    expect(waits, [const Duration(seconds: 1), const Duration(seconds: 3)]);
+
+    hits.clear();
+    final down = BoogiAi(
+      'k',
+      wait: (_) async {},
+      client: MockClient((request) async {
+        hits.add(request.url.path);
+        return http.Response('<html>busy</html>', 503);
+      }),
+    );
+    await expectLater(
+      down.chat([(fromUser: true, text: '안녕')], today: ''),
+      throwsA(predicate((e) => '$e'.contains('바빠요'))),
+    );
+    expect(hits, hasLength(4));
+    expect(hits.last, contains(BoogiAi.fallbackModel));
+  });
+
   test('the report carries a code and adherence only', () {
     final book = const DoseBook().saveMedicine(draft('혈압약', [510]), now);
     final key = book.onDay(now).single.key;
@@ -227,7 +300,8 @@ void main() {
       now: now,
       book: book.record(key, now),
       health: const HealthLog().put(now, const HealthDay(water: 3)),
-      boogi: const BoogiState(coins: 120),
+      boogi: const BoogiState(coins: 120).rewardDose('x/2026-12-02', now),
+      nickname: ' 해운대 부기 ',
       days: 7,
     );
     expect(report['participant'], 'BG-TEST01');
@@ -235,6 +309,10 @@ void main() {
     expect(report['daily'], hasLength(7));
     expect((report['daily']! as List).last['water'], 3);
     expect(report.containsKey('exchanges'), isFalse);
+    expect(report['nickname'], '해운대 부기');
+    expect((report['boogi']! as Map)['points'], 10);
+    expect((report['boogi']! as Map)['weekPoints'], 10);
+    expect((report['daily']! as List).last['points'], 10);
     expect(reportText(report), contains('"format": "boogi-report-v1"'));
   });
 }

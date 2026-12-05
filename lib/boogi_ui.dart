@@ -331,10 +331,23 @@ class BoogiRoom extends StatelessWidget {
         ),
         const SizedBox(height: 12),
         CardSurface(
-          color: YaksonColor.neutral,
-          child: Text(
-            '모은 코인은 체험용이에요. 부기 옷 가게에서 옷으로 바꿀 수 있어요.',
-            style: type(17, c: YaksonColor.secondary),
+          color: YaksonColor.boogiSubtle,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('리워드 포인트', style: type(22, w: FontWeight.w800)),
+              const SizedBox(height: 6),
+              Text(
+                '이번 주 ${state.weekPoints(now)}점 · 모두 ${state.points}점',
+                style: type(24, w: FontWeight.w800, c: YaksonColor.boogiText),
+              ),
+              const SizedBox(height: 6),
+              Text(
+                '약을 제때 먹고 미션을 하면 쌓여요. 코인으로 옷을 사도 포인트는 줄지 않아요. '
+                '가족 화면에서 리포트를 보내면 리빙랩 순위에 올라가요.',
+                style: type(17, c: YaksonColor.secondary),
+              ),
+            ],
           ),
         ),
         const SizedBox(height: 12),

@@ -91,32 +91,66 @@ const _reviewPrompt = '''
 /// Nothing is sent until a key is saved, and the key never leaves the phone
 /// except in requests to generativelanguage.googleapis.com.
 class BoogiAi {
-  BoogiAi(this.apiKey, {String? model, http.Client? client})
-    : model = model == null || model.trim().isEmpty
-          ? defaultModel
-          : model.trim(),
-      _client = client ?? http.Client();
+  BoogiAi(
+    this.apiKey, {
+    String? model,
+    http.Client? client,
+    Future<void> Function(Duration)? wait,
+  }) : model = model == null || model.trim().isEmpty
+           ? defaultModel
+           : model.trim(),
+       _client = client ?? http.Client(),
+       _wait = wait ?? Future<void>.delayed;
 
   /// A Flash-Lite model: it reads photos and has the largest free daily
   /// allowance. The family can change it in settings.
   static const defaultModel = 'gemini-3.5-flash-lite';
   static const host = 'generativelanguage.googleapis.com';
 
+  /// Tried when the chosen model stays busy: Google points this name at its
+  /// newest Flash-Lite model.
+  static const fallbackModel = 'gemini-flash-lite-latest';
+
   final String apiKey;
   final String model;
   final http.Client _client;
+  final Future<void> Function(Duration) _wait;
 
-  Uri get endpoint => Uri.https(
+  Uri get endpoint => endpointFor(model);
+
+  static Uri endpointFor(String model) => Uri.https(
     host,
     '/v1beta/models/${Uri.encodeComponent(model)}:generateContent',
   );
 
+  /// Free-tier models are often briefly overloaded (HTTP 503), so a busy
+  /// answer is retried, then sent to [fallbackModel].
   Future<String> _send(Map<String, Object?> body) async {
+    final tries = [
+      (model, Duration.zero),
+      (model, const Duration(seconds: 1)),
+      (model, const Duration(seconds: 3)),
+      if (model != fallbackModel) (fallbackModel, const Duration(seconds: 1)),
+    ];
+    for (var i = 0; ; i++) {
+      final (name, delay) = tries[i];
+      if (delay > Duration.zero) await _wait(delay);
+      try {
+        return await _sendTo(name, body);
+      } on _Busy {
+        if (i == tries.length - 1) {
+          throw const AiException('부기 AI가 지금 바빠요. 잠시 뒤 다시 해 주세요.');
+        }
+      }
+    }
+  }
+
+  Future<String> _sendTo(String model, Map<String, Object?> body) async {
     final http.Response response;
     try {
       response = await _client
           .post(
-            endpoint,
+            endpointFor(model),
             headers: {
               'content-type': 'application/json',
               'x-goog-api-key': apiKey,
@@ -126,6 +160,9 @@ class BoogiAi {
           .timeout(const Duration(seconds: 90));
     } on Object {
       throw const AiException('인터넷 연결을 확인해 주세요.');
+    }
+    if (const {500, 502, 503, 504}.contains(response.statusCode)) {
+      throw const _Busy();
     }
     final Map<String, dynamic> json;
     try {
@@ -231,6 +268,10 @@ class BoogiAi {
     if (text.isEmpty) throw const AiException('부기 AI가 잠시 대답하지 못했어요.');
     return text;
   }
+}
+
+class _Busy implements Exception {
+  const _Busy();
 }
 
 /// The media type of a photo the AI can read, from its first bytes.

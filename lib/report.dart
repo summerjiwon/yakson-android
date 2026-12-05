@@ -13,6 +13,7 @@ class AppSettings {
     this.aiKey = '',
     this.aiModel = '',
     this.participant = '',
+    this.nickname = '',
   });
 
   /// The family's own Google AI Studio (Gemini) API key, kept only on this
@@ -25,17 +26,25 @@ class AppSettings {
   /// Random living-lab code that stands in for the person's name in reports.
   final String participant;
 
+  /// Optional name shown on the living-lab ranking instead of the code.
+  final String nickname;
+
   bool get hasAi => aiKey.trim().isNotEmpty;
 
   String get model =>
       aiModel.trim().isEmpty ? BoogiAi.defaultModel : aiModel.trim();
 
-  AppSettings copyWith({String? aiKey, String? aiModel, String? participant}) =>
-      AppSettings(
-        aiKey: aiKey ?? this.aiKey,
-        aiModel: aiModel ?? this.aiModel,
-        participant: participant ?? this.participant,
-      );
+  AppSettings copyWith({
+    String? aiKey,
+    String? aiModel,
+    String? participant,
+    String? nickname,
+  }) => AppSettings(
+    aiKey: aiKey ?? this.aiKey,
+    aiModel: aiModel ?? this.aiModel,
+    participant: participant ?? this.participant,
+    nickname: nickname ?? this.nickname,
+  );
 
   /// Gives the phone a participant code the first time it is needed.
   AppSettings withParticipant(Random random) {
@@ -55,6 +64,7 @@ class AppSettings {
       aiKey: key.trim().startsWith('sk-ant-') ? '' : key,
       aiModel: json['aiModel'] as String? ?? '',
       participant: json['participant'] as String,
+      nickname: json['nickname'] as String? ?? '',
     );
   }
 
@@ -62,15 +72,18 @@ class AppSettings {
     'aiKey': aiKey,
     'aiModel': aiModel,
     'participant': participant,
+    'nickname': nickname,
   };
 }
 
 /// What one participant shares with the living-lab operator.
 ///
 /// It holds no name, phone number or AI key: only the participant code,
-/// adherence, health numbers, and cautions.
+/// adherence, health numbers, reward points and cautions, plus a nickname
+/// only if the family chose one.
 Map<String, Object?> buildReport({
   required String participant,
+  String nickname = '',
   required DateTime now,
   required DoseBook book,
   required HealthLog health,
@@ -100,6 +113,7 @@ Map<String, Object?> buildReport({
       'glucose': record.glucose,
       'weight': record.weight,
       'symptoms': record.symptoms.map((item) => item.label).toList(),
+      'points': boogi.earned[dayKey(day)] ?? 0,
     });
   }
   var taken = 0;
@@ -111,6 +125,7 @@ Map<String, Object?> buildReport({
   return {
     'format': 'boogi-report-v1',
     'participant': participant,
+    if (nickname.trim().isNotEmpty) 'nickname': nickname.trim(),
     'createdAt': now.toIso8601String(),
     'adherence': settled == 0 ? null : (taken * 100 / settled).round(),
     'medicines': [
@@ -134,6 +149,8 @@ Map<String, Object?> buildReport({
     'boogi': {
       'level': boogi.level,
       'coins': boogi.coins,
+      'points': boogi.points,
+      'weekPoints': boogi.weekPoints(now),
       'outfits': boogi.owned.length,
     },
     'daily': daily,

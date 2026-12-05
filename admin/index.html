@@ -31,6 +31,8 @@
     padding: 10px 16px; cursor: pointer; background: var(--brand-strong); color: #fff;
   }
   button.quiet { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+  button.on { background: var(--boogi-subtle); color: var(--ink); border: 1px solid var(--boogi, #f5c400); }
+  .medal { display: inline-block; min-width: 28px; font-weight: 800; }
   label.file input { display: none; }
   .drop {
     border: 2px dashed var(--line); border-radius: 20px; background: var(--surface);
@@ -108,6 +110,23 @@
     <h2>날짜별 평균 복약률</h2>
     <p class="note">그날 기록이 있는 참여자만 평균에 넣어요. 막대에 마우스를 올리면 값이 보여요.</p>
     <div class="chart" id="chart"><p class="empty">리포트를 열면 그래프가 나와요.</p></div>
+  </section>
+
+  <section class="card">
+    <h2>리워드 순위</h2>
+    <p class="note">약을 제때 먹고 건강 미션을 하면 쌓이는 포인트예요. 코인으로 옷을 사도 줄지 않아요. 별명을 정한 참여자는 별명으로 보여요.</p>
+    <div class="controls" style="margin-bottom:12px" role="group" aria-label="순위 기간">
+      <button class="quiet on" type="button" data-period="week">이번 주</button>
+      <button class="quiet" type="button" data-period="month">최근 28일</button>
+      <button class="quiet" type="button" data-period="all">전체</button>
+      <span class="note" id="periodNote" style="margin:0"></span>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>순위</th><th>이름</th><th>포인트</th><th>복약률</th><th>부기</th></tr></thead>
+        <tbody id="ranking"><tr><td colspan="5" class="empty">리포트가 없어요.</td></tr></tbody>
+      </table>
+    </div>
   </section>
 
   <section class="card">
@@ -209,6 +228,33 @@ function renderChart(list) {
   });
 }
 
+let period = 'week';
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+function points(r, from) {
+  if (period === 'all') return r.boogi?.points ?? 0;
+  return r.daily.filter((d) => d.day >= from).reduce((s, d) => s + (d.points || 0), 0);
+}
+
+function renderRanking(list) {
+  if (!list.length) { $('ranking').innerHTML = '<tr><td colspan="5" class="empty">리포트가 없어요.</td></tr>'; $('periodNote').textContent = ''; return; }
+  const latest = new Date(list.map((r) => r.createdAt).sort().pop());
+  const start = new Date(latest);
+  if (period === 'week') start.setDate(start.getDate() - ((start.getDay() + 6) % 7));
+  else start.setDate(start.getDate() - 27);
+  const from = iso(start);
+  $('periodNote').textContent = period === 'all' ? '앱을 쓰기 시작한 뒤 모은 포인트' : `${day(start)}부터 ${day(latest)}까지`;
+  const rows = list.map((r) => ({ r, p: points(r, from) })).sort((a, b) => b.p - a.p || (b.r.adherence ?? 0) - (a.r.adherence ?? 0));
+  let rank = 0, last = null;
+  $('ranking').innerHTML = rows.map(({ r, p }, i) => {
+    if (p !== last) { rank = i + 1; last = p; }
+    const medal = ['🥇', '🥈', '🥉'][rank - 1] || `${rank}위`;
+    const name = r.nickname ? `${esc(r.nickname)} <span class="empty">(${esc(r.participant)})</span>` : esc(r.participant);
+    return `<tr><td><span class="medal">${medal}</span></td><td><strong>${name}</strong></td><td class="num">${p.toLocaleString('ko-KR')}점</td>`
+      + `<td class="num">${r.adherence == null ? '-' : r.adherence + '%'}</td><td>Lv.${esc(r.boogi?.level ?? '-')}</td></tr>`;
+  }).join('');
+}
+
 function render() {
   const list = [...reports.values()];
   $('kPeople').textContent = list.length;
@@ -230,6 +276,7 @@ function render() {
       + `<td>Lv.${esc(r.boogi?.level ?? '-')} · 코인 ${esc(r.boogi?.coins ?? '-')}</td></tr>`;
   }).join('') : '<tr><td colspan="7" class="empty">리포트가 없어요.</td></tr>';
 
+  renderRanking(list);
   if (list.length) renderChart(list); else $('chart').innerHTML = '<p class="empty">리포트를 열면 그래프가 나와요.</p>';
 }
 
@@ -252,18 +299,24 @@ function sample() {
       const unsure = i < 7 && n === 0 && i === 2 ? 1 : 0;
       daily.push({ day: d.toISOString().slice(0, 10), taken, settled: total, total, unsure, water: Math.round(rand() * 7), walk: Math.round(rand() * 40), sleep: null,
         systolic: n === 0 ? 128 + Math.round(rand() * 20) : null, diastolic: n === 0 ? 82 : null, glucose: null, weight: null,
-        symptoms: n === 2 && i === 1 ? ['어지러움'] : [] });
+        symptoms: n === 2 && i === 1 ? ['어지러움'] : [], points: taken * 10 + (taken === total ? 20 : 0) + 10 });
     }
     const settled = daily.reduce((s, d) => s + d.settled, 0), taken = daily.reduce((s, d) => s + d.taken, 0);
-    add({ format: 'boogi-report-v1', participant: who, createdAt: base.toISOString(), adherence: Math.round(taken * 100 / settled),
+    const earned = daily.reduce((s, d) => s + d.points, 0);
+    add({ format: 'boogi-report-v1', participant: who, nickname: ['해운대 부기', '', '광안리 할매'][n] || undefined, createdAt: base.toISOString(), adherence: Math.round(taken * 100 / settled),
       medicines: meds[n], cautions: n === 1 ? [{ title: '피가 잘 멈추지 않을 수 있어요', names: ['와파린정', '아스피린프로텍트정'], serious: true }] : [],
-      boogi: { level: 2 + n, coins: 40 + n * 15, outfits: 1 + n }, daily });
+      boogi: { level: 2 + n, coins: 40 + n * 15, points: earned + 300 * n, outfits: 1 + n }, daily });
   });
   render();
 }
 
 $('files').addEventListener('change', (e) => { readFiles(e.target.files); e.target.value = ''; });
 $('sample').addEventListener('click', sample);
+document.querySelectorAll('[data-period]').forEach((b) => b.addEventListener('click', () => {
+  period = b.dataset.period;
+  document.querySelectorAll('[data-period]').forEach((x) => x.classList.toggle('on', x === b));
+  render();
+}));
 $('clear').addEventListener('click', () => { reports.clear(); render(); });
 const drop = $('drop');
 ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));

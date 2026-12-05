@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'dose.dart';
 
 /// Artwork of 부산시 소통캐릭터 부기, used unchanged under 공공누리 제4유형.
@@ -93,6 +95,9 @@ class BoogiState {
     this.meals = 0,
     this.rewarded = const {},
     this.call = true,
+    this.wake = false,
+    this.points = 0,
+    this.earned = const {},
   });
 
   static const dosePay = 10;
@@ -119,6 +124,41 @@ class BoogiState {
   /// Rings like a phone call from 부기 at dose time.
   final bool call;
 
+  /// Starts listening for "부기야" requests as soon as the app opens, so
+  /// "시리야/헤이 구글, 부기 열어 줘" works hands-free.
+  final bool wake;
+
+  /// Reward points ever earned. Spending coins never lowers them, so they
+  /// can rank participants.
+  final int points;
+
+  /// Points earned per day ([dayKey]), kept for the last 60 days.
+  final Map<String, int> earned;
+
+  /// Points earned since Monday of this week.
+  int weekPoints(DateTime now) {
+    final today = calendarDay(now);
+    final monday = calendarDay(today, -(today.weekday - 1));
+    return [
+      for (var day = monday; !day.isAfter(today); day = calendarDay(day, 1))
+        earned[dayKey(day)] ?? 0,
+    ].fold(0, (sum, value) => sum + value);
+  }
+
+  BoogiState _earn(int amount, DateTime now) {
+    final today = dayKey(now);
+    final cutoff = dayKey(calendarDay(now, -60));
+    return copyWith(
+      coins: coins + amount,
+      points: points + amount,
+      earned: {
+        for (final entry in earned.entries)
+          if (entry.key.compareTo(cutoff) >= 0) entry.key: entry.value,
+        today: (earned[today] ?? 0) + amount,
+      },
+    );
+  }
+
   int get level => 1 + xp ~/ 100;
   int get levelXp => xp % 100;
 
@@ -134,6 +174,9 @@ class BoogiState {
     int? meals,
     Set<String>? rewarded,
     bool? call,
+    bool? wake,
+    int? points,
+    Map<String, int>? earned,
   }) => BoogiState(
     coins: coins ?? this.coins,
     xp: xp ?? this.xp,
@@ -146,6 +189,9 @@ class BoogiState {
     meals: meals ?? this.meals,
     rewarded: rewarded ?? this.rewarded,
     call: call ?? this.call,
+    wake: wake ?? this.wake,
+    points: points ?? this.points,
+    earned: earned ?? this.earned,
   );
 
   /// Daily counters reset when the day changes.
@@ -162,11 +208,9 @@ class BoogiState {
   BoogiState claim(Mission mission, DateTime now) {
     final state = on(now);
     if (state.claimed.contains(mission)) return this;
-    return state.copyWith(
-      coins: state.coins + mission.coins,
-      xp: state.xp + 5,
-      claimed: {...state.claimed, mission},
-    );
+    return state
+        ._earn(mission.coins, now)
+        .copyWith(xp: state.xp + 5, claimed: {...state.claimed, mission});
   }
 
   /// Pays a dose recorded inside its window. Returns `this` when it already paid.
@@ -174,15 +218,16 @@ class BoogiState {
     if (rewarded.contains(key)) return this;
     final state = on(now);
     final cutoff = dayKey(calendarDay(now, -60));
-    return state.copyWith(
-      coins: state.coins + dosePay,
-      xp: state.xp + doseXp,
-      rewarded: {
-        for (final item in rewarded)
-          if (item.split('/').last.compareTo(cutoff) >= 0) item,
-        key,
-      },
-    );
+    return state
+        ._earn(dosePay, now)
+        .copyWith(
+          xp: state.xp + doseXp,
+          rewarded: {
+            for (final item in rewarded)
+              if (item.split('/').last.compareTo(cutoff) >= 0) item,
+            key,
+          },
+        );
   }
 
   bool canPet(DateTime now) => on(now).affection < affectionLimit;
@@ -245,6 +290,13 @@ class BoogiState {
       meals: json['meals'] as int,
       rewarded: (json['rewarded'] as List<dynamic>).cast<String>().toSet(),
       call: json['call'] as bool? ?? true,
+      wake: json['wake'] as bool? ?? false,
+      points: max(0, json['points'] as int? ?? 0),
+      earned: {
+        for (final entry
+            in (json['earned'] as Map<String, dynamic>? ?? const {}).entries)
+          if (entry.value case final int value when value > 0) entry.key: value,
+      },
     );
   }
 
@@ -260,5 +312,8 @@ class BoogiState {
     'meals': meals,
     'rewarded': rewarded.toList(),
     'call': call,
+    'wake': wake,
+    'points': points,
+    'earned': earned,
   };
 }

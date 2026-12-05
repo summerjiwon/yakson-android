@@ -158,6 +158,10 @@ class _HomeState extends State<_Home> {
   bool _loadFailed = false;
   bool _busy = false;
   bool _openingPhone = false;
+
+  /// Set while the phone app, camera or share sheet is open, so coming back
+  /// from them does not start listening.
+  bool _awayForTask = false;
   bool _family = false;
   bool _dialogOpen = false;
   int _tab = 0;
@@ -176,7 +180,16 @@ class _HomeState extends State<_Home> {
   void initState() {
     super.initState();
     _clock = Timer.periodic(const Duration(seconds: 15), (_) => _refresh());
-    _lifecycle = AppLifecycleListener(onResume: _refresh);
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        _refresh();
+        if (_awayForTask) {
+          _awayForTask = false;
+        } else {
+          _listenOnOpen();
+        }
+      },
+    );
     _reminders =
         widget.reminders ??
         (kIsWeb ? const NoReminders() : DeviceReminders(onTap: _answerNow));
@@ -338,7 +351,11 @@ class _HomeState extends State<_Home> {
       });
       _seen.addAll(_due(widget.now()).map((dose) => dose.key));
       unawaited(_syncReminders());
-      if (await _reminders.openedFromCall()) _answerNow();
+      if (await _reminders.openedFromCall()) {
+        _answerNow();
+      } else {
+        _listenOnOpen();
+      }
     } on DamagedSection catch (error) {
       if (mounted) setState(() => _damaged = error.section);
     } on Object {
@@ -539,6 +556,7 @@ class _HomeState extends State<_Home> {
   Future<void> _call(String number) async {
     if (_openingPhone) return;
     _openingPhone = true;
+    _awayForTask = true;
     try {
       final dial = widget.dial;
       if (kIsWeb && dial == null) {
@@ -877,6 +895,32 @@ class _HomeState extends State<_Home> {
       : null;
 
   /// "부기야" button: hears one request and acts on it.
+  Future<void> _wakeHelp() => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      scrollable: true,
+      title: const Text('목소리로 부기 부르기'),
+      content: const Text(
+        '아이폰\n'
+        '1. "단축어" 앱 > + > "앱 열기" > 부기야, 부탁해! 선택\n'
+        '2. 단축어 이름을 "부기야"로 저장\n'
+        '3. "시리야, 부기야" 하고 말하면 앱이 열려요.\n\n'
+        '안드로이드\n'
+        '"헤이 구글, 부기야 부탁해 열어 줘" 하고 말하면 앱이 열려요.\n\n'
+        '위의 "앱을 열면 부기가 바로 듣기"를 켜 두면, 앱이 열리자마자 '
+        '"약 먹었어", "다음 약 뭐야"처럼 바로 말할 수 있어요.',
+      ),
+      actions: [_dialogCancel(context, label: '확인')],
+    ),
+  );
+
+  /// "부기야" mode: listens right away when the app opens on the home screen.
+  void _listenOnOpen() {
+    if (!_loaded || !mounted || !_boogi.wake || _family || _dialogOpen) return;
+    if (_listener == null || ModalRoute.of(context)?.isCurrent == false) return;
+    unawaited(_voice());
+  }
+
   Future<void> _voice() async {
     final listen = _listener;
     if (listen == null) {
@@ -1048,6 +1092,7 @@ class _HomeState extends State<_Home> {
   Future<Uint8List?> _pick(ImageSource source) async {
     final pick = widget.pickImage;
     if (pick != null) return pick(source);
+    _awayForTask = true;
     final file = await ImagePicker().pickImage(
       source: source,
       maxWidth: 2000,
@@ -1234,6 +1279,7 @@ class _HomeState extends State<_Home> {
     final json = reportText(
       buildReport(
         participant: settings.participant,
+        nickname: settings.nickname,
         now: now,
         book: _book,
         health: _health,
@@ -1246,6 +1292,7 @@ class _HomeState extends State<_Home> {
       if (share != null) {
         await share(file, json);
       } else {
+        _awayForTask = true;
         await SharePlus.instance.share(
           ShareParams(
             subject: '부기야, 부탁해! 리빙랩 리포트 ${settings.participant}',
@@ -1329,6 +1376,43 @@ class _HomeState extends State<_Home> {
     );
   }
 
+  Future<void> _editNickname() async {
+    var draft = _settings.nickname;
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('순위표 별명'),
+        content: TextFormField(
+          initialValue: draft,
+          maxLength: 10,
+          onChanged: (value) => draft = value,
+          decoration: const InputDecoration(
+            labelText: '별명',
+            hintText: '예: 해운대 부기',
+            helperText: '실명이나 전화번호는 넣지 마세요. 비우면 참여 코드로 나와요.',
+            helperMaxLines: 3,
+          ),
+        ),
+        actions: [
+          _dialogCancel(context),
+          YaksonButton(
+            '저장',
+            minHeight: 56,
+            size: 18,
+            onPressed: () => Navigator.pop(context, draft.trim()),
+          ),
+        ],
+      ),
+    );
+    if (name == null || !mounted) return;
+    final settings = _settings.copyWith(nickname: name);
+    await _write(
+      () => _prefs.writeSettings(settings),
+      () => _settings = settings,
+    );
+  }
+
   Future<void> _clearAiKey() async {
     final settings = _settings.copyWith(aiKey: '');
     await _write(
@@ -1390,12 +1474,20 @@ class _HomeState extends State<_Home> {
                 await _saveBoogi(_boogi.copyWith(call: on));
                 if (context.mounted) refresh(() {});
               },
+              onWake: (on) async {
+                await _saveBoogi(_boogi.copyWith(wake: on));
+                if (context.mounted) refresh(() {});
+              },
               onAiKey: () async {
                 await _editAiKey();
                 if (context.mounted) refresh(() {});
               },
               onClearAi: () async {
                 await _clearAiKey();
+                if (context.mounted) refresh(() {});
+              },
+              onNickname: () async {
+                await _editNickname();
                 if (context.mounted) refresh(() {});
               },
             ),
@@ -1410,8 +1502,10 @@ class _HomeState extends State<_Home> {
     required VoidCallback onName,
     required ValueChanged<bool> onVoice,
     required ValueChanged<bool> onCall,
+    required ValueChanged<bool> onWake,
     required VoidCallback onAiKey,
     required VoidCallback onClearAi,
+    required VoidCallback onNickname,
   }) => ListView(
     padding: const EdgeInsets.all(12),
     children: [
@@ -1477,6 +1571,40 @@ class _HomeState extends State<_Home> {
           ),
           value: _boogi.voice,
           onChanged: onVoice,
+        ),
+      ),
+      const SizedBox(height: 12),
+      CardSurface(
+        padding: const EdgeInsets.fromLTRB(24, 12, 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              minTileHeight: 64,
+              title: Text(
+                '앱을 열면 부기가 바로 듣기',
+                style: type(20, w: FontWeight.w800),
+              ),
+              subtitle: Text(
+                '시리나 구글 어시스턴트로 앱을 열면 바로 "부기야" 하고 말할 수 있어요.',
+                style: type(17, c: YaksonColor.secondary),
+              ),
+              value: _boogi.wake,
+              onChanged: onWake,
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 12, bottom: 8),
+              child: YaksonButton(
+                '시리·구글로 부르는 방법',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.neutral,
+                foreground: YaksonColor.primary,
+                onPressed: _wakeHelp,
+              ),
+            ),
+          ],
         ),
       ),
       const SizedBox(height: 12),
@@ -1560,15 +1688,38 @@ class _HomeState extends State<_Home> {
           ],
         ),
       ),
-      if (_settings.participant.isNotEmpty) ...[
-        const SizedBox(height: 12),
-        CardSurface(
-          child: Text(
-            '리빙랩 참여 코드 ${_settings.participant}',
-            style: type(18, w: FontWeight.w700),
-          ),
+      const SizedBox(height: 12),
+      CardSurface(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('리빙랩 순위', style: type(22, w: FontWeight.w800)),
+            const SizedBox(height: 6),
+            Text(
+              _settings.nickname.trim().isEmpty
+                  ? '순위표에는 참여 코드로 나와요. 별명을 정하면 별명으로 나와요.'
+                  : '순위표에 "${_settings.nickname.trim()}"(으)로 나와요.',
+              style: type(18, c: YaksonColor.secondary),
+            ),
+            if (_settings.participant.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                '리빙랩 참여 코드 ${_settings.participant}',
+                style: type(18, w: FontWeight.w700),
+              ),
+            ],
+            const SizedBox(height: 12),
+            YaksonButton(
+              _settings.nickname.trim().isEmpty ? '별명 정하기' : '별명 바꾸기',
+              minHeight: 56,
+              size: 18,
+              background: YaksonColor.boogiSubtle,
+              foreground: YaksonColor.boogiText,
+              onPressed: onNickname,
+            ),
+          ],
         ),
-      ],
+      ),
       const SizedBox(height: 12),
       CardSurface(
         color: YaksonColor.neutral,
