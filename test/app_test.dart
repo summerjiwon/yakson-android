@@ -33,13 +33,20 @@ class FakeReminders implements Reminders {
   Future<bool> openedFromCall() async => launched;
 }
 
-http.Response claude(String text) => http.Response.bytes(
+http.Response gemini(String text) => http.Response.bytes(
   utf8.encode(
     jsonEncode({
-      'content': [
-        {'type': 'text', 'text': text},
+      'candidates': [
+        {
+          'content': {
+            'role': 'model',
+            'parts': [
+              {'text': text},
+            ],
+          },
+          'finishReason': 'STOP',
+        },
       ],
-      'stop_reason': 'end_turn',
     }),
   ),
   200,
@@ -70,8 +77,8 @@ void main() {
   setUp(heard.clear);
   final requests = <http.Request>[];
   setUp(requests.clear);
-  var answer = (http.Request request) async => claude('');
-  setUp(() => answer = (request) async => claude(''));
+  var answer = (http.Request request) async => gemini('');
+  setUp(() => answer = (request) async => gemini(''));
   final shared = <String>[];
   setUp(shared.clear);
 
@@ -584,7 +591,7 @@ void main() {
     await YaksonPreferences().writeSettings(
       const AppSettings(aiKey: 'test-key'),
     );
-    answer = (request) async => claude('반가워요! 물 한 잔 드셨어요?');
+    answer = (request) async => gemini('반가워요! 물 한 잔 드셨어요?');
     await open(tester);
     await tap(tester, '부기');
     await tap(tester, '부기와 대화');
@@ -596,15 +603,24 @@ void main() {
     expect(spoken.last, '반가워요! 물 한 잔 드셨어요?');
 
     final request = requests.single;
-    expect(request.url.host, 'api.anthropic.com');
-    expect(request.headers['x-api-key'], 'test-key');
+    expect(request.url.host, 'generativelanguage.googleapis.com');
+    expect(
+      request.url.path,
+      '/v1beta/models/gemini-3.5-flash-lite:generateContent',
+    );
+    expect(request.headers['x-goog-api-key'], 'test-key');
     final body = jsonDecode(request.body) as Map<String, dynamic>;
-    expect(body['model'], 'claude-opus-5-5');
-    expect(body['system'], contains('119'));
-    expect(body['system'], contains('혈압약'));
-    expect(body['system'], isNot(contains('0100')));
-    expect(body['messages'], [
-      {'role': 'user', 'content': '심심해'},
+    final system = body['systemInstruction']['parts'].single['text'] as String;
+    expect(system, contains('119'));
+    expect(system, contains('혈압약'));
+    expect(system, isNot(contains('0100')));
+    expect(body['contents'], [
+      {
+        'role': 'user',
+        'parts': [
+          {'text': '심심해'},
+        ],
+      },
     ]);
   });
 
@@ -623,7 +639,7 @@ void main() {
   ) async {
     final prefs = YaksonPreferences();
     await prefs.writeSettings(const AppSettings(aiKey: 'test-key'));
-    answer = (request) async => claude(
+    answer = (request) async => gemini(
       jsonEncode({
         'medicines': [
           {
@@ -648,10 +664,10 @@ void main() {
     expect(find.text('읽은 약 확인'), findsOneWidget);
     expect(find.text('와파린정 2mg'), findsOneWidget);
     final body = jsonDecode(requests.single.body) as Map<String, dynamic>;
-    final content = (body['messages'] as List).single['content'] as List;
-    expect(content.first['type'], 'image');
-    expect(content.first['source']['media_type'], 'image/jpeg');
-    expect(body['output_config']['format']['type'], 'json_schema');
+    final parts = (body['contents'] as List).single['parts'] as List;
+    expect(parts.first['inlineData']['mimeType'], 'image/jpeg');
+    expect(body['generationConfig']['responseMimeType'], 'application/json');
+    expect(body['generationConfig']['responseSchema'], isNotNull);
 
     await tap(tester, '선택한 약 등록하기');
     expect(find.text('약사에게 확인해 주세요'), findsOneWidget);
@@ -663,28 +679,18 @@ void main() {
     expect(saved.first.refill, DateTime(2026, 12, 30));
   });
 
-  testWidgets('coins go to 동백전 requests and the report hides identity', (
-    tester,
-  ) async {
+  testWidgets('the living-lab report hides identity', (tester) async {
     final prefs = await oneMedicine();
-    await prefs.writeBoogi(const BoogiState(coins: 250));
     await prefs.writeGuardian(const Guardian('딸', '01000000000'));
     await prefs.writeName('보라님');
+    await prefs.writeSettings(const AppSettings(aiKey: 'secret-key'));
     await open(tester);
-    await tap(tester, '부기');
-    await tap(tester, '코인 200개 신청하기');
-    await tap(tester, '신청하기');
-    final boogi = (await prefs.read()).boogi;
-    expect(boogi.coins, 50);
-    expect(boogi.exchanges.single.coins, 200);
-
-    await tap(tester, '홈');
     await tap(tester, '가족 화면');
     await tap(tester, '리빙랩 리포트 보내기\n이름·전화번호 없이 기록만 보내요');
     final report = jsonDecode(shared.single) as Map<String, dynamic>;
     expect(report['format'], 'boogi-report-v1');
     expect(report['participant'], startsWith('BG-'));
-    expect(report['exchanges'], hasLength(1));
+    expect(shared.single, isNot(contains('secret-key')));
     expect(shared.single, isNot(contains('보라')));
     expect(shared.single, isNot(contains('01000000000')));
     expect((await prefs.read()).settings.participant, report['participant']);

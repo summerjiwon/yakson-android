@@ -261,7 +261,7 @@ class _VoiceSheetState extends State<VoiceSheet> {
   );
 }
 
-/// Free conversation with 부기, answered by Claude.
+/// Free conversation with 부기, answered by Gemini.
 class ChatPage extends StatefulWidget {
   const ChatPage({
     super.key,
@@ -612,53 +612,6 @@ class CautionCard extends StatelessWidget {
               onPressed: onAskAi,
             ),
           ],
-        ],
-      ),
-    );
-  }
-}
-
-/// Coins set aside for 동백전, paid by the living-lab operator.
-class ExchangeCard extends StatelessWidget {
-  const ExchangeCard({super.key, required this.state, required this.onRequest});
-
-  final BoogiState state;
-  final VoidCallback? onRequest;
-
-  @override
-  Widget build(BuildContext context) {
-    final units = state.coins ~/ BoogiState.exchangeUnit;
-    final requested = state.exchanges.fold(0, (sum, item) => sum + item.coins);
-    return CardSurface(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text('동백전으로 바꾸기', style: type(22, w: FontWeight.w800)),
-          const SizedBox(height: 6),
-          Text(
-            '코인 ${BoogiState.exchangeUnit}개 단위로 신청하면, 리빙랩 운영팀이 확인한 뒤 동백전으로 넣어 드려요.',
-            style: type(17, c: YaksonColor.secondary),
-          ),
-          if (requested > 0) ...[
-            const SizedBox(height: 6),
-            Text(
-              '지금까지 신청: 코인 $requested개 (${state.exchanges.length}번)',
-              style: type(18, w: FontWeight.w700),
-            ),
-          ],
-          const SizedBox(height: 12),
-          YaksonButton(
-            units == 0
-                ? '코인 ${BoogiState.exchangeUnit}개부터 신청할 수 있어요'
-                : '코인 ${units * BoogiState.exchangeUnit}개 신청하기',
-            minHeight: 56,
-            size: 18,
-            background: units == 0
-                ? YaksonColor.neutral
-                : YaksonColor.brandStrong,
-            foreground: units == 0 ? YaksonColor.tertiary : YaksonColor.onColor,
-            onPressed: units == 0 ? null : onRequest,
-          ),
         ],
       ),
     );

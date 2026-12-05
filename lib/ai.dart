@@ -54,34 +54,29 @@ const _prescriptionPrompt = '''
 사진에 없는 약을 지어내지 마세요. 읽을 수 없으면 medicines를 빈 배열로 둡니다.
 ''';
 
+/// Gemini's response schema (an OpenAPI subset).
 const _prescriptionSchema = {
-  'type': 'object',
+  'type': 'OBJECT',
   'properties': {
     'medicines': {
-      'type': 'array',
+      'type': 'ARRAY',
       'items': {
-        'type': 'object',
+        'type': 'OBJECT',
         'properties': {
-          'name': {'type': 'string'},
-          'note': {'type': 'string'},
+          'name': {'type': 'STRING'},
+          'note': {'type': 'STRING'},
           'times': {
-            'type': 'array',
-            'items': {'type': 'string'},
+            'type': 'ARRAY',
+            'items': {'type': 'STRING'},
           },
-          'days': {
-            'anyOf': [
-              {'type': 'integer'},
-              {'type': 'null'},
-            ],
-          },
+          'days': {'type': 'INTEGER', 'nullable': true},
         },
-        'required': ['name', 'note', 'times', 'days'],
-        'additionalProperties': false,
+        'required': ['name', 'note', 'times'],
+        'propertyOrdering': ['name', 'note', 'times', 'days'],
       },
     },
   },
   'required': ['medicines'],
-  'additionalProperties': false,
 };
 
 const _reviewPrompt = '''
@@ -91,21 +86,32 @@ const _reviewPrompt = '''
 약 이름만으로 성분을 알 수 없으면 그렇다고 말합니다. 3~5문장, 목록 기호 없이 씁니다.
 ''';
 
-/// Talks to Claude with the key the family entered in settings.
+/// Talks to Google's Gemini API with the key the family entered in settings.
 ///
 /// Nothing is sent until a key is saved, and the key never leaves the phone
-/// except in requests to api.anthropic.com.
+/// except in requests to generativelanguage.googleapis.com.
 class BoogiAi {
-  BoogiAi(this.apiKey, {http.Client? client})
-    : _client = client ?? http.Client();
+  BoogiAi(this.apiKey, {String? model, http.Client? client})
+    : model = model == null || model.trim().isEmpty
+          ? defaultModel
+          : model.trim(),
+      _client = client ?? http.Client();
 
-  static const model = 'claude-opus-5-5';
-  static final endpoint = Uri.parse('https://api.anthropic.com/v1/messages');
+  /// A Flash-Lite model: it reads photos and has the largest free daily
+  /// allowance. The family can change it in settings.
+  static const defaultModel = 'gemini-3.5-flash-lite';
+  static const host = 'generativelanguage.googleapis.com';
 
   final String apiKey;
+  final String model;
   final http.Client _client;
 
-  Future<Map<String, dynamic>> _send(Map<String, Object?> body) async {
+  Uri get endpoint => Uri.https(
+    host,
+    '/v1beta/models/${Uri.encodeComponent(model)}:generateContent',
+  );
+
+  Future<String> _send(Map<String, Object?> body) async {
     final http.Response response;
     try {
       response = await _client
@@ -113,12 +119,9 @@ class BoogiAi {
             endpoint,
             headers: {
               'content-type': 'application/json',
-              'x-api-key': apiKey,
-              'anthropic-version': '2026-10-21',
-              'anthropic-beta': 'server-side-fallback-2026-07-01',
-              if (kIsWeb) 'anthropic-dangerous-direct-browser-access': 'true',
+              'x-goog-api-key': apiKey,
             },
-            body: jsonEncode({'model': model, 'fallbacks': 'default', ...body}),
+            body: jsonEncode(body),
           )
           .timeout(const Duration(seconds: 90));
     } on Object {
@@ -131,39 +134,58 @@ class BoogiAi {
     } on Object {
       throw const AiException('부기 AI가 잠시 대답하지 못했어요.');
     }
-    switch (response.statusCode) {
-      case 200:
-        break;
-      case 401 || 403:
-        throw const AiException('AI 키가 맞지 않아요. 설정에서 다시 넣어 주세요.');
-      case 429:
-        throw const AiException('요청이 많아요. 잠시 뒤 다시 해 주세요.');
-      default:
-        throw const AiException('부기 AI가 잠시 대답하지 못했어요.');
+    if (response.statusCode != 200) {
+      final error = jsonEncode(json['error'] ?? '');
+      throw switch (response.statusCode) {
+        400 when error.contains('API_KEY_INVALID') => const AiException(
+          'AI 키가 맞지 않아요. 설정에서 다시 넣어 주세요.',
+        ),
+        401 || 403 => const AiException('AI 키가 맞지 않아요. 설정에서 다시 넣어 주세요.'),
+        404 => const AiException('AI 모델 이름을 찾을 수 없어요. 설정에서 모델을 확인해 주세요.'),
+        429 => const AiException(
+          '무료 사용량을 다 썼거나 요청이 많아요. 잠시 뒤, 또는 내일 다시 해 주세요.',
+        ),
+        _ => const AiException('부기 AI가 잠시 대답하지 못했어요.'),
+      };
     }
-    if (json['stop_reason'] == 'refusal') {
+    if (json['promptFeedback'] case {'blockReason': final Object _}) {
       throw const AiException('그 이야기는 부기가 도와드리기 어려워요.');
     }
-    return json;
+    final candidates = json['candidates'];
+    if (candidates is! List || candidates.isEmpty) {
+      throw const AiException('부기 AI가 잠시 대답하지 못했어요.');
+    }
+    final first = candidates.first as Map<String, dynamic>;
+    if (first['finishReason'] case 'SAFETY' || 'PROHIBITED_CONTENT') {
+      throw const AiException('그 이야기는 부기가 도와드리기 어려워요.');
+    }
+    final parts = switch (first['content']) {
+      {'parts': final List<dynamic> parts} => parts,
+      _ => const [],
+    };
+    return [
+      for (final part in parts)
+        if (part case {'text': final String text} when part['thought'] != true)
+          text,
+    ].join().trim();
   }
 
-  static String _text(Map<String, dynamic> json) => [
-    for (final block in json['content'] as List<dynamic>)
-      if (block case {'type': 'text', 'text': final String text}) text,
-  ].join().trim();
+  static Map<String, Object> _text(String text) => {
+    'parts': [
+      {'text': text},
+    ],
+  };
 
   /// A short, safe reply from 부기.
   Future<String> chat(List<ChatTurn> turns, {required String today}) async {
-    final json = await _send({
-      'max_tokens': 2048,
-      'output_config': {'effort': 'low'},
-      'system': '$_chatSystem\n오늘 정보:\n$today',
-      'messages': [
+    final text = await _send({
+      'systemInstruction': _text('$_chatSystem\n오늘 정보:\n$today'),
+      'contents': [
         for (final turn in turns)
-          {'role': turn.fromUser ? 'user' : 'assistant', 'content': turn.text},
+          {'role': turn.fromUser ? 'user' : 'model', ..._text(turn.text)},
       ],
+      'generationConfig': {'maxOutputTokens': 1024, 'temperature': 0.7},
     });
-    final text = _text(json);
     if (text.isEmpty) throw const AiException('부기 AI가 잠시 대답하지 못했어요.');
     return text;
   }
@@ -173,51 +195,45 @@ class BoogiAi {
     Uint8List image,
     String mediaType,
   ) async {
-    final json = await _send({
-      'max_tokens': 8192,
-      'output_config': {
-        'effort': 'medium',
-        'format': {'type': 'json_schema', 'schema': _prescriptionSchema},
-      },
-      'messages': [
+    final text = await _send({
+      'contents': [
         {
           'role': 'user',
-          'content': [
+          'parts': [
             {
-              'type': 'image',
-              'source': {
-                'type': 'base64',
-                'media_type': mediaType,
+              'inlineData': {
+                'mimeType': mediaType,
                 'data': base64Encode(image),
               },
             },
-            {'type': 'text', 'text': _prescriptionPrompt},
+            {'text': _prescriptionPrompt},
           ],
         },
       ],
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        'responseSchema': _prescriptionSchema,
+        'temperature': 0,
+        'maxOutputTokens': 4096,
+      },
     });
-    return parsePrescription(_text(json));
+    return parsePrescription(text);
   }
 
   /// Plain-language notes on medicines taken together.
   Future<String> reviewMedicines(List<String> names) async {
-    final json = await _send({
-      'max_tokens': 4096,
-      'output_config': {'effort': 'medium'},
-      'messages': [
-        {
-          'role': 'user',
-          'content': '$_reviewPrompt\n약 목록: ${names.join(', ')}',
-        },
+    final text = await _send({
+      'contents': [
+        {'role': 'user', ..._text('$_reviewPrompt\n약 목록: ${names.join(', ')}')},
       ],
+      'generationConfig': {'maxOutputTokens': 2048, 'temperature': 0.2},
     });
-    final text = _text(json);
     if (text.isEmpty) throw const AiException('부기 AI가 잠시 대답하지 못했어요.');
     return text;
   }
 }
 
-/// The media type of a photo Claude can read, from its first bytes.
+/// The media type of a photo the AI can read, from its first bytes.
 String? imageType(Uint8List bytes) {
   bool starts(List<int> magic, [int at = 0]) =>
       bytes.length >= at + magic.length &&
@@ -235,8 +251,11 @@ String? imageType(Uint8List bytes) {
 /// Turns the structured answer into medicines, dropping anything unusable.
 List<ReadMedicine> parsePrescription(String text) {
   final Object? json;
+  final fenced = RegExp(
+    r'^```(?:json)?\s*([\s\S]*?)\s*```$',
+  ).firstMatch(text.trim());
   try {
-    json = jsonDecode(text);
+    json = jsonDecode(fenced?.group(1) ?? text);
   } on FormatException {
     throw const AiException('처방전을 읽지 못했어요. 밝은 곳에서 다시 찍어 주세요.');
   }

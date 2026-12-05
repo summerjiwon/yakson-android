@@ -194,14 +194,10 @@ class BoogiRoom extends StatelessWidget {
     required this.onAttend,
     required this.onShop,
     this.onVoice,
-    this.exchange,
   });
 
   final DateTime now;
   final BoogiState state;
-
-  /// The 동백전 card, when the app offers swapping coins.
-  final Widget? exchange;
   final BoogiLine line;
   final VoidCallback onPet;
   final VoidCallback onFeed;
@@ -334,14 +330,13 @@ class BoogiRoom extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        exchange ??
-            CardSurface(
-              color: YaksonColor.neutral,
-              child: Text(
-                '모은 코인은 지금은 체험용이에요. 동백전 전환은 부산시·운영사와 협의한 뒤에 열 수 있어요.',
-                style: type(17, c: YaksonColor.secondary),
-              ),
-            ),
+        CardSurface(
+          color: YaksonColor.neutral,
+          child: Text(
+            '모은 코인은 체험용이에요. 부기 옷 가게에서 옷으로 바꿀 수 있어요.',
+            style: type(17, c: YaksonColor.secondary),
+          ),
+        ),
         const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),

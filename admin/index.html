@@ -67,8 +67,6 @@
   .flag.danger { background: var(--danger-subtle); color: var(--danger); }
   .flag.ok { background: var(--brand-subtle); color: var(--brand-strong); }
   .empty { color: var(--muted); }
-  .rate { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
-  .rate input { width: 80px; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; }
   footer { color: var(--muted); font-size: 12px; text-align: center; padding: 16px; }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -103,7 +101,7 @@
     <div class="tile"><div class="label">참여자</div><div class="value" id="kPeople">0</div><div class="sub" id="kLatest">리포트 없음</div></div>
     <div class="tile"><div class="label">평균 복약률 (28일)</div><div class="value" id="kAdherence">-</div><div class="sub">먹음 ÷ (먹음 + 놓침 + 기억 안 남)</div></div>
     <div class="tile"><div class="label">확인이 필요한 참여자</div><div class="value" id="kAlerts">0</div><div class="sub">기억 안 남 · 증상 · 주의 조합 · 약 떨어짐</div></div>
-    <div class="tile"><div class="label">동백전 신청</div><div class="value" id="kExchange">0원</div><div class="sub" id="kExchangeSub">코인 0개</div></div>
+    <div class="tile"><div class="label">기억 안 남 (28일)</div><div class="value" id="kUnsure">0번</div><div class="sub">한 번 더 먹지 않도록 확인이 필요해요</div></div>
   </section>
 
   <section class="card">
@@ -126,20 +124,6 @@
     </div>
   </section>
 
-  <section class="card">
-    <h2>동백전 신청</h2>
-    <p class="note">앱은 신청만 기록해요. 운영팀이 확인한 뒤 동백전으로 지급하고, 지급 내역은 따로 관리해 주세요.</p>
-    <div class="controls" style="margin-bottom:12px">
-      <span class="rate">코인 1개 = <input id="rate" type="number" min="0" step="1" value="10"> 원</span>
-      <button class="quiet" id="csv" type="button">지급용 CSV 내려받기</button>
-    </div>
-    <div class="scroll">
-      <table>
-        <thead><tr><th>참여 코드</th><th>신청 시각</th><th>코인</th><th>금액</th></tr></thead>
-        <tbody id="exchanges"><tr><td colspan="4" class="empty">신청이 없어요.</td></tr></tbody>
-      </table>
-    </div>
-  </section>
 </main>
 <footer>BOOGI ©2021. Busan Metropolitan City All Rights Reserved. · 부기 캐릭터는 공공누리 제4유형 조건으로 사용해요.</footer>
 
@@ -147,9 +131,7 @@
 const reports = new Map();
 const $ = (id) => document.getElementById(id);
 const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const won = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
 const day = (iso) => { const d = new Date(iso); return isNaN(d) ? '-' : `${d.getMonth() + 1}월 ${d.getDate()}일`; };
-const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? '-' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
 
 function valid(report) {
   return report && report.format === 'boogi-report-v1' && typeof report.participant === 'string' && Array.isArray(report.daily);
@@ -229,7 +211,6 @@ function renderChart(list) {
 
 function render() {
   const list = [...reports.values()];
-  const rate = Number($('rate').value) || 0;
   $('kPeople').textContent = list.length;
   const latest = list.map((r) => r.createdAt).sort().pop();
   $('kLatest').textContent = latest ? `가장 최근 ${day(latest)}` : '리포트 없음';
@@ -237,10 +218,8 @@ function render() {
   $('kAdherence').textContent = rated.length ? `${Math.round(rated.reduce((s, r) => s + r.adherence, 0) / rated.length)}%` : '-';
   const rows = list.map((r) => ({ r, f: flags(r) })).sort((a, b) => b.f.length - a.f.length || a.r.participant.localeCompare(b.r.participant));
   $('kAlerts').textContent = rows.filter((x) => x.f.length).length;
-  const requests = list.flatMap((r) => (r.exchanges || []).map((e) => ({ who: r.participant, ...e }))).sort((a, b) => a.at.localeCompare(b.at));
-  const coins = requests.reduce((s, e) => s + e.coins, 0);
-  $('kExchange').textContent = won(coins * rate);
-  $('kExchangeSub').textContent = `코인 ${coins.toLocaleString('ko-KR')}개 · ${requests.length}건`;
+  const unsureAll = list.reduce((s, r) => s + r.daily.reduce((t, d) => t + (d.unsure || 0), 0), 0);
+  $('kUnsure').textContent = `${unsureAll}번`;
 
   $('people').innerHTML = rows.length ? rows.map(({ r, f }) => {
     const unsure = r.daily.reduce((s, d) => s + (d.unsure || 0), 0);
@@ -251,23 +230,7 @@ function render() {
       + `<td>Lv.${esc(r.boogi?.level ?? '-')} · 코인 ${esc(r.boogi?.coins ?? '-')}</td></tr>`;
   }).join('') : '<tr><td colspan="7" class="empty">리포트가 없어요.</td></tr>';
 
-  $('exchanges').innerHTML = requests.length ? requests.map((e) =>
-    `<tr><td>${esc(e.who)}</td><td>${stamp(e.at)}</td><td class="num">${e.coins.toLocaleString('ko-KR')}</td><td class="num">${won(e.coins * rate)}</td></tr>`).join('')
-    : '<tr><td colspan="4" class="empty">신청이 없어요.</td></tr>';
-
   if (list.length) renderChart(list); else $('chart').innerHTML = '<p class="empty">리포트를 열면 그래프가 나와요.</p>';
-  return requests;
-}
-
-function csv() {
-  const rate = Number($('rate').value) || 0;
-  const requests = render();
-  const lines = [['참여코드', '신청시각', '코인', '금액(원)', '지급완료'].join(',')];
-  for (const e of requests) lines.push([e.who, stamp(e.at), e.coins, Math.round(e.coins * rate), ''].join(','));
-  const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob); a.download = `boogi-dongbaek-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
-  URL.revokeObjectURL(a.href);
 }
 
 function sample() {
@@ -294,7 +257,7 @@ function sample() {
     const settled = daily.reduce((s, d) => s + d.settled, 0), taken = daily.reduce((s, d) => s + d.taken, 0);
     add({ format: 'boogi-report-v1', participant: who, createdAt: base.toISOString(), adherence: Math.round(taken * 100 / settled),
       medicines: meds[n], cautions: n === 1 ? [{ title: '피가 잘 멈추지 않을 수 있어요', names: ['와파린정', '아스피린프로텍트정'], serious: true }] : [],
-      boogi: { level: 2 + n, coins: 40 + n * 15, outfits: 1 + n }, exchanges: n === 2 ? [] : [{ at: base.toISOString(), coins: 100 * (n + 1) }], daily });
+      boogi: { level: 2 + n, coins: 40 + n * 15, outfits: 1 + n }, daily });
   });
   render();
 }
@@ -302,8 +265,6 @@ function sample() {
 $('files').addEventListener('change', (e) => { readFiles(e.target.files); e.target.value = ''; });
 $('sample').addEventListener('click', sample);
 $('clear').addEventListener('click', () => { reports.clear(); render(); });
-$('rate').addEventListener('input', render);
-$('csv').addEventListener('click', csv);
 const drop = $('drop');
 ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));

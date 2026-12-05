@@ -74,23 +74,6 @@ enum Mission {
   final int coins;
 }
 
-/// A request to swap coins for a 동백전 top-up. The living-lab operator pays
-/// it by hand, so the app only keeps the request.
-class Exchange {
-  const Exchange(this.at, this.coins);
-
-  final DateTime at;
-  final int coins;
-
-  factory Exchange.fromJson(Map<String, dynamic> json) {
-    final coins = json['coins'] as int;
-    if (coins <= 0) throw const FormatException('Invalid exchange');
-    return Exchange(DateTime.parse(json['at'] as String), coins);
-  }
-
-  Map<String, Object> toJson() => {'at': at.toIso8601String(), 'coins': coins};
-}
-
 String dayKey(DateTime time) {
   final day = calendarDay(time);
   return '${day.year}-${day.month.toString().padLeft(2, '0')}-'
@@ -110,7 +93,6 @@ class BoogiState {
     this.meals = 0,
     this.rewarded = const {},
     this.call = true,
-    this.exchanges = const [],
   });
 
   static const dosePay = 10;
@@ -118,9 +100,6 @@ class BoogiState {
   static const mealPrice = 10;
   static const affectionLimit = 5;
   static const mealLimit = 3;
-
-  /// Smallest number of coins one 동백전 request can swap.
-  static const exchangeUnit = 100;
 
   final int coins;
   final int xp;
@@ -140,9 +119,6 @@ class BoogiState {
   /// Rings like a phone call from 부기 at dose time.
   final bool call;
 
-  /// 동백전 swap requests, oldest first.
-  final List<Exchange> exchanges;
-
   int get level => 1 + xp ~/ 100;
   int get levelXp => xp % 100;
 
@@ -158,7 +134,6 @@ class BoogiState {
     int? meals,
     Set<String>? rewarded,
     bool? call,
-    List<Exchange>? exchanges,
   }) => BoogiState(
     coins: coins ?? this.coins,
     xp: xp ?? this.xp,
@@ -171,7 +146,6 @@ class BoogiState {
     meals: meals ?? this.meals,
     rewarded: rewarded ?? this.rewarded,
     call: call ?? this.call,
-    exchanges: exchanges ?? this.exchanges,
   );
 
   /// Daily counters reset when the day changes.
@@ -242,17 +216,6 @@ class BoogiState {
     );
   }
 
-  /// Sets aside whole units of [exchangeUnit] coins for a 동백전 swap.
-  BoogiState requestExchange(DateTime now) {
-    final units = coins ~/ exchangeUnit;
-    if (units == 0) return this;
-    final amount = units * exchangeUnit;
-    return copyWith(
-      coins: coins - amount,
-      exchanges: [...exchanges, Exchange(now, amount)],
-    );
-  }
-
   BoogiState wear(Outfit item) =>
       owned.contains(item.id) ? copyWith(outfit: item.id) : this;
 
@@ -282,10 +245,6 @@ class BoogiState {
       meals: json['meals'] as int,
       rewarded: (json['rewarded'] as List<dynamic>).cast<String>().toSet(),
       call: json['call'] as bool? ?? true,
-      exchanges: [
-        for (final row in json['exchanges'] as List<dynamic>? ?? const [])
-          Exchange.fromJson(row as Map<String, dynamic>),
-      ],
     );
   }
 
@@ -301,6 +260,5 @@ class BoogiState {
     'meals': meals,
     'rewarded': rewarded.toList(),
     'call': call,
-    'exchanges': exchanges.map((item) => item.toJson()).toList(),
   };
 }

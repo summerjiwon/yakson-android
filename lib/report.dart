@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import 'ai.dart';
 import 'boogi.dart';
 import 'dose.dart';
 import 'health.dart';
@@ -8,20 +9,33 @@ import 'interactions.dart';
 
 /// Settings that are not part of 부기 or the medicine book.
 class AppSettings {
-  const AppSettings({this.aiKey = '', this.participant = ''});
+  const AppSettings({
+    this.aiKey = '',
+    this.aiModel = '',
+    this.participant = '',
+  });
 
-  /// The family's own Anthropic API key, kept only on this phone.
+  /// The family's own Google AI Studio (Gemini) API key, kept only on this
+  /// phone.
   final String aiKey;
+
+  /// Gemini model to call; empty means [BoogiAi.defaultModel].
+  final String aiModel;
 
   /// Random living-lab code that stands in for the person's name in reports.
   final String participant;
 
   bool get hasAi => aiKey.trim().isNotEmpty;
 
-  AppSettings copyWith({String? aiKey, String? participant}) => AppSettings(
-    aiKey: aiKey ?? this.aiKey,
-    participant: participant ?? this.participant,
-  );
+  String get model =>
+      aiModel.trim().isEmpty ? BoogiAi.defaultModel : aiModel.trim();
+
+  AppSettings copyWith({String? aiKey, String? aiModel, String? participant}) =>
+      AppSettings(
+        aiKey: aiKey ?? this.aiKey,
+        aiModel: aiModel ?? this.aiModel,
+        participant: participant ?? this.participant,
+      );
 
   /// Gives the phone a participant code the first time it is needed.
   AppSettings withParticipant(Random random) {
@@ -34,18 +48,27 @@ class AppSettings {
     return copyWith(participant: 'BG-$code');
   }
 
-  factory AppSettings.fromJson(Map<String, dynamic> json) => AppSettings(
-    aiKey: json['aiKey'] as String,
-    participant: json['participant'] as String,
-  );
+  factory AppSettings.fromJson(Map<String, dynamic> json) {
+    final key = json['aiKey'] as String;
+    return AppSettings(
+      // Keys from the earlier Claude version do not work with Gemini.
+      aiKey: key.trim().startsWith('sk-ant-') ? '' : key,
+      aiModel: json['aiModel'] as String? ?? '',
+      participant: json['participant'] as String,
+    );
+  }
 
-  Map<String, String> toJson() => {'aiKey': aiKey, 'participant': participant};
+  Map<String, String> toJson() => {
+    'aiKey': aiKey,
+    'aiModel': aiModel,
+    'participant': participant,
+  };
 }
 
 /// What one participant shares with the living-lab operator.
 ///
 /// It holds no name, phone number or AI key: only the participant code,
-/// adherence, health numbers, cautions and 동백전 requests.
+/// adherence, health numbers, and cautions.
 Map<String, Object?> buildReport({
   required String participant,
   required DateTime now,
@@ -113,7 +136,6 @@ Map<String, Object?> buildReport({
       'coins': boogi.coins,
       'outfits': boogi.owned.length,
     },
-    'exchanges': boogi.exchanges.map((item) => item.toJson()).toList(),
     'daily': daily,
   };
 }

@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:yakson_care/ai.dart';
 import 'package:yakson_care/boogi.dart';
 import 'package:yakson_care/dose.dart';
@@ -150,21 +152,74 @@ void main() {
     expect(imageType(Uint8List.fromList([1, 2, 3])), isNull);
   });
 
-  test('동백전 requests take whole units and survive a round trip', () {
-    final state = const BoogiState(coins: 250).requestExchange(now);
-    expect(state.coins, 50);
-    expect(state.exchanges.single.coins, 200);
-    expect(state.requestExchange(now), same(state));
-    final copy = BoogiState.fromJson(state.toJson());
-    expect(copy.exchanges.single.at, now);
-    expect(copy.call, isTrue);
-    final legacy = Map<String, dynamic>.of(state.toJson())
-      ..remove('exchanges')
-      ..remove('call');
-    expect(BoogiState.fromJson(legacy).exchanges, isEmpty);
+  test('부기 state keeps the call setting and old saves still load', () {
+    final state = const BoogiState(coins: 250, call: false);
+    expect(BoogiState.fromJson(state.toJson()).call, isFalse);
+    final legacy = Map<String, dynamic>.of(state.toJson())..remove('call');
+    expect(BoogiState.fromJson(legacy).call, isTrue);
   });
 
-  test('the report carries a code, adherence and requests only', () {
+  test('AI settings default to the free Flash-Lite model', () {
+    expect(const AppSettings(aiKey: 'k').model, BoogiAi.defaultModel);
+    expect(const AppSettings(aiModel: ' gemini-x ').model, 'gemini-x');
+    final copy = AppSettings.fromJson(
+      const AppSettings(aiKey: 'k', aiModel: 'm', participant: 'BG-1').toJson(),
+    );
+    expect((copy.aiKey, copy.aiModel, copy.participant), ('k', 'm', 'BG-1'));
+    final old = AppSettings.fromJson({
+      'aiKey': 'sk-ant-old',
+      'participant': '',
+    });
+    expect(old.hasAi, isFalse);
+    expect(old.aiModel, '');
+  });
+
+  test('parsePrescription accepts a fenced JSON answer', () {
+    final read = parsePrescription(
+      '```json\n{"medicines":[{"name":"혈압약","note":"","times":["09:00"]}]}\n```',
+    );
+    expect(read.single.minutes, [540]);
+  });
+
+  test('Gemini errors become plain Korean messages', () async {
+    Future<String> fail(int status, String error) => BoogiAi(
+      'k',
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'error': {'status': error, 'message': 'x'},
+          }),
+          status,
+        ),
+      ),
+    ).chat([(fromUser: true, text: '안녕')], today: '');
+    await expectLater(
+      fail(400, 'API_KEY_INVALID'),
+      throwsA(predicate((e) => '$e'.contains('AI 키가 맞지 않아요'))),
+    );
+    await expectLater(
+      fail(429, 'RESOURCE_EXHAUSTED'),
+      throwsA(predicate((e) => '$e'.contains('무료 사용량'))),
+    );
+    await expectLater(
+      fail(404, 'NOT_FOUND'),
+      throwsA(predicate((e) => '$e'.contains('모델'))),
+    );
+    final blocked = BoogiAi(
+      'k',
+      client: MockClient(
+        (_) async => http.Response(
+          jsonEncode({
+            'promptFeedback': {'blockReason': 'SAFETY'},
+          }),
+          200,
+        ),
+      ),
+    ).chat([(fromUser: true, text: '안녕')], today: '');
+    await expectLater(blocked, throwsA(isA<AiException>()));
+  });
+
+  test('the report carries a code and adherence only', () {
     final book = const DoseBook().saveMedicine(draft('혈압약', [510]), now);
     final key = book.onDay(now).single.key;
     final report = buildReport(
@@ -172,14 +227,14 @@ void main() {
       now: now,
       book: book.record(key, now),
       health: const HealthLog().put(now, const HealthDay(water: 3)),
-      boogi: const BoogiState(coins: 120).requestExchange(now),
+      boogi: const BoogiState(coins: 120),
       days: 7,
     );
     expect(report['participant'], 'BG-TEST01');
     expect(report['adherence'], 100);
     expect(report['daily'], hasLength(7));
     expect((report['daily']! as List).last['water'], 3);
-    expect(report['exchanges'], hasLength(1));
+    expect(report.containsKey('exchanges'), isFalse);
     expect(reportText(report), contains('"format": "boogi-report-v1"'));
   });
 }

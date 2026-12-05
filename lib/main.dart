@@ -64,7 +64,7 @@ class YaksonApp extends StatelessWidget {
   /// Hears one spoken request. Defaults to the device speech recognizer.
   final Listen? listen;
 
-  /// Sends requests to Claude. Defaults to a plain HTTP client.
+  /// Sends requests to Gemini. Defaults to a plain HTTP client.
   final http.Client? aiClient;
   final PickImage? pickImage;
   final ShareReport? share;
@@ -869,7 +869,11 @@ class _HomeState extends State<_Home> {
   DeviceListener? _device;
 
   BoogiAi? get _ai => _settings.hasAi
-      ? BoogiAi(_settings.aiKey.trim(), client: widget.aiClient)
+      ? BoogiAi(
+          _settings.aiKey.trim(),
+          model: _settings.model,
+          client: widget.aiClient,
+        )
       : null;
 
   /// "부기야" button: hears one request and acts on it.
@@ -1016,7 +1020,7 @@ class _HomeState extends State<_Home> {
         scrollable: true,
         title: Text('$feature은 AI 키가 필요해요'),
         content: const Text(
-          '가족이 설정 > 부기 AI에서 Anthropic API 키를 넣으면 쓸 수 있어요. '
+          '가족이 설정 > 부기 AI에서 Google AI Studio의 무료 Gemini API 키를 넣으면 쓸 수 있어요. '
           '키가 없어도 복약 알림과 기록은 모두 쓸 수 있어요.',
         ),
         actions: [_dialogCancel(context, label: '확인')],
@@ -1262,44 +1266,45 @@ class _HomeState extends State<_Home> {
     }
   }
 
-  Future<void> _requestExchange() async {
-    final now = widget.now();
-    final next = _boogi.requestExchange(now);
-    if (identical(next, _boogi)) return;
-    final amount = _boogi.coins - next.coins;
-    if (!await _ask(
-          '동백전으로 바꿀까요?',
-          '코인 $amount개를 신청해요. 리빙랩 리포트를 보내면 운영팀이 확인한 뒤 동백전으로 넣어 드려요.',
-          '신청하기',
-        ) ||
-        !mounted) {
-      return;
-    }
-    await _grow(
-      next,
-      BoogiLine(
-        BoogiArt.proud.asset,
-        '코인 $amount개를 동백전으로 신청했어요. 가족 화면에서 리포트를 보내 주세요.',
-      ),
-    );
-  }
-
   Future<void> _editAiKey() async {
     var draft = '';
+    var model = _settings.aiModel;
     final key = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
         title: const Text('부기 AI 키'),
-        content: TextField(
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          onChanged: (value) => draft = value,
-          decoration: const InputDecoration(
-            labelText: 'Anthropic API 키',
-            helperText: '키는 이 기기에만 저장돼요.',
-          ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'aistudio.google.com에서 구글 계정으로 로그인한 뒤 '
+              '"Get API key"를 누르면 무료 키를 받을 수 있어요.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              onChanged: (value) => draft = value,
+              decoration: const InputDecoration(
+                labelText: 'Gemini API 키',
+                helperText: '키는 이 기기에만 저장돼요.',
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              initialValue: model,
+              autocorrect: false,
+              enableSuggestions: false,
+              onChanged: (value) => model = value,
+              decoration: const InputDecoration(
+                labelText: '모델 (보통은 비워 두세요)',
+                hintText: BoogiAi.defaultModel,
+                helperText: '비워 두면 ${BoogiAi.defaultModel}을 써요.',
+              ),
+            ),
+          ],
         ),
         actions: [
           _dialogCancel(context),
@@ -1312,8 +1317,12 @@ class _HomeState extends State<_Home> {
         ],
       ),
     );
-    if (key == null || key.isEmpty || !mounted) return;
-    final settings = _settings.copyWith(aiKey: key);
+    if (key == null || !mounted) return;
+    if (key.isEmpty && !_settings.hasAi) return;
+    final settings = _settings.copyWith(
+      aiKey: key.isEmpty ? null : key,
+      aiModel: model.trim(),
+    );
     await _write(
       () => _prefs.writeSettings(settings),
       () => _settings = settings,
@@ -1517,19 +1526,20 @@ class _HomeState extends State<_Home> {
             const SizedBox(height: 6),
             Text(
               _settings.hasAi
-                  ? '연결됨 · 자유 대화, 처방전 사진 읽기, 약 확인을 쓸 수 있어요.'
-                  : 'Anthropic API 키를 넣으면 자유 대화, 처방전 사진 읽기, 약 확인을 쓸 수 있어요.',
+                  ? '연결됨 (${_settings.model}) · 자유 대화, 처방전 사진 읽기, 약 확인을 쓸 수 있어요.'
+                  : 'Google AI Studio의 무료 Gemini API 키를 넣으면 자유 대화, 처방전 사진 읽기, 약 확인을 쓸 수 있어요.',
               style: type(18, c: YaksonColor.secondary),
             ),
             const SizedBox(height: 6),
             Text(
-              '대화 내용, 호칭, 약 이름과 처방전 사진이 Anthropic으로 보내져요. '
+              '대화 내용, 호칭, 약 이름과 처방전 사진이 Google로 보내져요. '
+              '무료 키로 보낸 내용은 Google이 서비스 개선에 쓰고 사람이 볼 수도 있어요. '
               '보호자 전화번호는 보내지 않아요.',
               style: type(16, c: YaksonColor.tertiary),
             ),
             const SizedBox(height: 12),
             YaksonButton(
-              _settings.hasAi ? 'AI 키 바꾸기' : 'AI 키 넣기',
+              _settings.hasAi ? 'AI 키·모델 바꾸기' : 'AI 키 넣기',
               minHeight: 56,
               size: 18,
               background: YaksonColor.brandSubtle,
@@ -1789,10 +1799,6 @@ class _HomeState extends State<_Home> {
                         ),
                         onTalk: _talk,
                         onShop: _openShop,
-                        exchange: ExchangeCard(
-                          state: _boogi,
-                          onRequest: _requestExchange,
-                        ),
                       ),
                       2 => HealthPage(
                         now: now,
