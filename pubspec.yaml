@@ -33,6 +33,7 @@ flutter:
   assets:
     - assets/figma/
     - assets/boogi/
+    - assets/boogi3d/
   fonts:
     - family: Inter
       fonts:

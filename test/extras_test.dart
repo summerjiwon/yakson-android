@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -6,9 +7,11 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:yakson_care/ai.dart';
 import 'package:yakson_care/boogi.dart';
+import 'package:yakson_care/boogi_ui.dart';
 import 'package:yakson_care/dose.dart';
 import 'package:yakson_care/health.dart';
 import 'package:yakson_care/interactions.dart';
+import 'package:yakson_care/ranking.dart';
 import 'package:yakson_care/reminders.dart';
 import 'package:yakson_care/report.dart';
 import 'package:yakson_care/voice.dart';
@@ -290,6 +293,83 @@ void main() {
     );
     expect(hits, hasLength(4));
     expect(hits.last, contains(BoogiAi.fallbackModel));
+  });
+
+  test('3D poses follow what 부기 says', () {
+    expect(poseFor(BoogiArt.hello.asset), Boogi3DPose.wave);
+    expect(poseFor(BoogiArt.proud.asset), Boogi3DPose.dance);
+    expect(poseFor(BoogiArt.faceWink.asset), Boogi3DPose.wink);
+    expect(poseFor(BoogiArt.confused.asset), Boogi3DPose.think);
+    expect(poseFor(BoogiArt.base.asset), Boogi3DPose.stand);
+    expect(boogi3DTurn, hasLength(6));
+  });
+
+  test('ranking settings keep the secret out of reports', () async {
+    final secret = newRankSecret(Random(1));
+    expect(secret, hasLength(40));
+    expect(newRankSecret(Random(2)), isNot(secret));
+    final settings = AppSettings.fromJson(
+      AppSettings(
+        participant: 'BG-ABCDEF',
+        ranking: true,
+        rankSecret: secret,
+      ).toJson(),
+    );
+    expect((settings.ranking, settings.rankSecret), (true, secret));
+    expect(
+      AppSettings.fromJson({'aiKey': '', 'participant': ''}).ranking,
+      isFalse,
+    );
+    expect(weekStart(now), DateTime(2026, 11, 30));
+    final report = reportText(
+      buildReport(
+        participant: 'BG-ABCDEF',
+        now: now,
+        book: const DoseBook(),
+        health: const HealthLog(),
+        boogi: const BoogiState(),
+      ),
+    );
+    expect(report, isNot(contains(secret)));
+
+    final server = RankingServer(
+      client: MockClient(
+        (request) async => http.Response.bytes(
+          utf8.encode(
+            jsonEncode([
+              {
+                'rank': 1,
+                'participant': 'BG-ABCDEF',
+                'nickname': null,
+                'points': 30,
+                'level': 2,
+              },
+              {'rank': 'bad'},
+            ]),
+          ),
+          200,
+        ),
+      ),
+    );
+    final rows = await server.leaderboard('week');
+    expect(rows.single.nickname, '');
+    expect(rows.single.points, 30);
+    final down = RankingServer(
+      client: MockClient((_) async => http.Response('', 500)),
+    );
+    await expectLater(down.leaderboard('all'), throwsA(isA<RankException>()));
+  });
+
+  test('outfits show the drawn 부기, the plain one shows 3D', () {
+    var state = const BoogiState(coins: 100);
+    expect(state.view3d, isTrue);
+    state = state.buy(outfits[1]);
+    expect(state.view3d, isFalse);
+    expect(state.wear(outfits.first).view3d, isTrue);
+    expect(state.wear(outfits[1]).view3d, isFalse);
+    final legacy = Map<String, dynamic>.of(state.toJson())..remove('view3d');
+    expect(BoogiState.fromJson(legacy).view3d, isTrue);
+    expect(BoogiState.fromJson(state.toJson()).view3d, isFalse);
   });
 
   test('the report carries a code and adherence only', () {

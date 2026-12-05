@@ -22,6 +22,175 @@ class BoogiLine {
   final String text;
 }
 
+/// 3D renders of 부기 from 부산시's 2025 3D guide, used unchanged.
+enum Boogi3DPose {
+  stand('turn_0', '서 있는 3D 부기'),
+  dance('pose_0', '신나서 춤추는 3D 부기'),
+  wink('pose_1', '윙크하는 3D 부기'),
+  wave('pose_2', '손을 흔드는 3D 부기'),
+  cheer('pose_3', '두 손을 든 3D 부기'),
+  think('pose_4', '생각하는 3D 부기');
+
+  const Boogi3DPose(this.file, this.label);
+
+  final String file;
+  final String label;
+  String get asset => 'assets/boogi3d/$file.png';
+}
+
+/// Turnaround views, front first, going once around.
+const boogi3DTurn = [
+  'assets/boogi3d/turn_0.png',
+  'assets/boogi3d/turn_1.png',
+  'assets/boogi3d/turn_2.png',
+  'assets/boogi3d/turn_3.png',
+  'assets/boogi3d/turn_4.png',
+  'assets/boogi3d/turn_5.png',
+];
+
+/// The 3D pose that matches what 부기 is saying.
+Boogi3DPose poseFor(String art) {
+  final file = art.split('/').last.replaceAll('.png', '');
+  return switch (file) {
+    'hello' => Boogi3DPose.wave,
+    'proud' => Boogi3DPose.dance,
+    'cheer' || 'hero' => Boogi3DPose.cheer,
+    'love' || 'good' || 'face_wink' => Boogi3DPose.wink,
+    'confused' ||
+    'teacher' ||
+    'tired' ||
+    'dizzy' ||
+    'face_sad' ||
+    'face_surprised' => Boogi3DPose.think,
+    _ => Boogi3DPose.stand,
+  };
+}
+
+/// 3D 부기: shows a pose, and turns around when dragged sideways or when
+/// "한 바퀴 돌기" is pressed.
+class Boogi3D extends StatefulWidget {
+  const Boogi3D({super.key, required this.pose, this.height = 260});
+
+  final Boogi3DPose pose;
+  final double height;
+
+  @override
+  State<Boogi3D> createState() => _Boogi3DState();
+}
+
+class _Boogi3DState extends State<Boogi3D> {
+  /// Turnaround view while turning, or null to show [Boogi3D.pose].
+  int? _turn;
+  double _drag = 0;
+  Timer? _spin;
+
+  @override
+  void didUpdateWidget(Boogi3D old) {
+    super.didUpdateWidget(old);
+    if (old.pose != widget.pose) {
+      _spin?.cancel();
+      _turn = null;
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    for (final asset in [
+      ...boogi3DTurn,
+      for (final pose in Boogi3DPose.values) pose.asset,
+    ]) {
+      unawaited(precacheImage(AssetImage(asset), context));
+    }
+  }
+
+  @override
+  void dispose() {
+    _spin?.cancel();
+    super.dispose();
+  }
+
+  void _step(int by) =>
+      setState(() => _turn = ((_turn ?? 0) + by) % boogi3DTurn.length);
+
+  void _spinOnce() {
+    _spin?.cancel();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      setState(() => _turn = 0);
+      return;
+    }
+    var left = boogi3DTurn.length;
+    setState(() => _turn = 0);
+    _spin = Timer.periodic(const Duration(milliseconds: 220), (timer) {
+      if (!mounted) return timer.cancel();
+      if (--left == 0) {
+        timer.cancel();
+        setState(() => _turn = null);
+      } else {
+        _step(1);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final turn = _turn;
+    final asset = turn == null ? widget.pose.asset : boogi3DTurn[turn];
+    final picture = Image.asset(
+      asset,
+      key: ValueKey(asset),
+      height: widget.height,
+      fit: BoxFit.contain,
+      gaplessPlayback: true,
+      excludeFromSemantics: true,
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Semantics(
+          label: turn == null ? widget.pose.label : '돌아가는 3D 부기',
+          hint: '옆으로 밀면 부기가 돌아요',
+          image: true,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: (_) {
+              _spin?.cancel();
+              _drag = 0;
+              setState(() => _turn ??= 0);
+            },
+            onHorizontalDragUpdate: (details) {
+              _drag += details.delta.dx;
+              while (_drag.abs() >= 36) {
+                _step(_drag > 0 ? 1 : -1);
+                _drag -= _drag.sign * 36;
+              }
+            },
+            child: Center(child: picture),
+          ),
+        ),
+        const SizedBox(height: 4),
+        Wrap(
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          children: [
+            Text('옆으로 밀면 부기가 돌아요', style: type(16, c: YaksonColor.secondary)),
+            TextButton.icon(
+              style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+              onPressed: _spinOnce,
+              icon: const Icon(Icons.threesixty),
+              label: Text(
+                '한 바퀴 돌기',
+                style: type(17, w: FontWeight.w700, c: YaksonColor.brandStrong),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
 /// Lets 부기 bob gently, unless the phone asks for less motion.
 ///
 /// Only the position moves; the artwork itself is never changed.
@@ -194,10 +363,18 @@ class BoogiRoom extends StatelessWidget {
     required this.onAttend,
     required this.onShop,
     this.onVoice,
+    this.onRanking,
+    this.onView,
   });
+
+  /// Switches between 3D 부기 and the drawn 부기 in its outfit.
+  final ValueChanged<bool>? onView;
 
   final DateTime now;
   final BoogiState state;
+
+  /// Opens the online ranking.
+  final VoidCallback? onRanking;
   final BoogiLine line;
   final VoidCallback onPet;
   final VoidCallback onFeed;
@@ -230,15 +407,47 @@ class BoogiRoom extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Center(
-                child: BoogiBounce(
-                  child: boogiPicture(
-                    outfitById(state.outfit).asset,
-                    220,
-                    label: '${outfitById(state.outfit).name} 옷을 입은 부기',
+              if (onView case final onView?)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Row(
+                    children: [
+                      for (final (three, label) in [
+                        (true, '3D 부기'),
+                        (false, '옷 입은 부기'),
+                      ]) ...[
+                        if (!three) const SizedBox(width: 8),
+                        Expanded(
+                          child: Semantics(
+                            selected: state.view3d == three,
+                            child: YaksonButton(
+                              label,
+                              minHeight: 48,
+                              size: 17,
+                              background: state.view3d == three
+                                  ? YaksonColor.boogi
+                                  : YaksonColor.neutral,
+                              foreground: YaksonColor.primary,
+                              onPressed: () => onView(three),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
-              ),
+              if (state.view3d)
+                Boogi3D(pose: poseFor(line.art), height: 260)
+              else
+                Center(
+                  child: BoogiBounce(
+                    child: boogiPicture(
+                      outfitById(state.outfit).asset,
+                      220,
+                      label: '${outfitById(state.outfit).name} 옷을 입은 부기',
+                    ),
+                  ),
+                ),
               const SizedBox(height: 12),
               Text(
                 '레벨 ${state.level}',
@@ -344,9 +553,20 @@ class BoogiRoom extends StatelessWidget {
               const SizedBox(height: 6),
               Text(
                 '약을 제때 먹고 미션을 하면 쌓여요. 코인으로 옷을 사도 포인트는 줄지 않아요. '
-                '가족 화면에서 리포트를 보내면 리빙랩 순위에 올라가요.',
+                '순위에 참여하면 다른 어르신들과 이번 주 점수를 견줘 볼 수 있어요.',
                 style: type(17, c: YaksonColor.secondary),
               ),
+              if (onRanking != null) ...[
+                const SizedBox(height: 12),
+                YaksonButton(
+                  '순위 보기',
+                  minHeight: 56,
+                  size: 18,
+                  background: YaksonColor.boogi,
+                  foreground: YaksonColor.primary,
+                  onPressed: onRanking,
+                ),
+              ],
             ],
           ),
         ),

@@ -14,6 +14,8 @@ class AppSettings {
     this.aiModel = '',
     this.participant = '',
     this.nickname = '',
+    this.ranking = false,
+    this.rankSecret = '',
   });
 
   /// The family's own Google AI Studio (Gemini) API key, kept only on this
@@ -29,6 +31,13 @@ class AppSettings {
   /// Optional name shown on the living-lab ranking instead of the code.
   final String nickname;
 
+  /// Takes part in the online living-lab ranking.
+  final bool ranking;
+
+  /// Random secret that proves this phone owns its ranking row. Never put
+  /// in reports.
+  final String rankSecret;
+
   bool get hasAi => aiKey.trim().isNotEmpty;
 
   String get model =>
@@ -39,11 +48,15 @@ class AppSettings {
     String? aiModel,
     String? participant,
     String? nickname,
+    bool? ranking,
+    String? rankSecret,
   }) => AppSettings(
     aiKey: aiKey ?? this.aiKey,
     aiModel: aiModel ?? this.aiModel,
     participant: participant ?? this.participant,
     nickname: nickname ?? this.nickname,
+    ranking: ranking ?? this.ranking,
+    rankSecret: rankSecret ?? this.rankSecret,
   );
 
   /// Gives the phone a participant code the first time it is needed.
@@ -65,14 +78,18 @@ class AppSettings {
       aiModel: json['aiModel'] as String? ?? '',
       participant: json['participant'] as String,
       nickname: json['nickname'] as String? ?? '',
+      ranking: json['ranking'] as bool? ?? false,
+      rankSecret: json['rankSecret'] as String? ?? '',
     );
   }
 
-  Map<String, String> toJson() => {
+  Map<String, Object> toJson() => {
     'aiKey': aiKey,
     'aiModel': aiModel,
     'participant': participant,
     'nickname': nickname,
+    'ranking': ranking,
+    'rankSecret': rankSecret,
   };
 }
 

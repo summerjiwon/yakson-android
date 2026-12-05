@@ -13,6 +13,7 @@ import 'package:yakson_care/dose.dart';
 import 'package:yakson_care/health.dart';
 import 'package:yakson_care/main.dart';
 import 'package:yakson_care/preferences.dart';
+import 'package:yakson_care/ranking.dart';
 import 'package:yakson_care/reminders.dart';
 import 'package:yakson_care/report.dart';
 
@@ -81,6 +82,10 @@ void main() {
   setUp(() => answer = (request) async => gemini(''));
   final shared = <String>[];
   setUp(shared.clear);
+  final ranked = <http.Request>[];
+  setUp(ranked.clear);
+  var board = <Map<String, Object?>>[];
+  setUp(() => board = []);
 
   Future<void> open(
     WidgetTester tester, {
@@ -115,6 +120,13 @@ void main() {
         }),
         pickImage: (_) async => Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1]),
         share: (file, json) async => shared.add(json),
+        rankingClient: MockClient((request) async {
+          ranked.add(request);
+          final body = request.url.path.endsWith('boogi_leaderboard')
+              ? jsonEncode(board)
+              : '';
+          return http.Response.bytes(utf8.encode(body), 200);
+        }),
       ),
     );
     await tester.pumpAndSettle();
@@ -451,6 +463,86 @@ void main() {
     expect(saved.outfit, 'hanbok');
     expect(saved.coins, 65 + Mission.attendance.coins - 10 - 60);
     expect(saved.on(now).affection, 1);
+    expect(saved.view3d, isFalse, reason: 'a new outfit shows the drawn 부기');
+
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pumpAndSettle();
+    await top(tester);
+    expect(find.bySemanticsLabel('한복 옷을 입은 부기'), findsOneWidget);
+    await tap(tester, '3D 부기');
+    expect((await prefs.read()).boogi.view3d, isTrue);
+    expect(find.bySemanticsLabel(RegExp('3D 부기')), findsWidgets);
+  });
+
+  testWidgets('3D 부기 poses with what it says and turns when dragged', (
+    tester,
+  ) async {
+    await open(tester);
+    await tap(tester, '부기');
+    expect(find.bySemanticsLabel('서 있는 3D 부기'), findsOneWidget);
+    await tap(tester, '쓰다듬기\n오늘 0/5');
+    await top(tester);
+    expect(find.bySemanticsLabel('윙크하는 3D 부기'), findsOneWidget);
+    await tester.drag(find.bySemanticsLabel('윙크하는 3D 부기'), const Offset(80, 0));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('돌아가는 3D 부기'), findsOneWidget);
+    expect(find.text('한 바퀴 돌기'), findsOneWidget);
+  });
+
+  testWidgets('the online ranking asks first, then shows my place', (
+    tester,
+  ) async {
+    final prefs = YaksonPreferences();
+    await prefs.writeBoogi(const BoogiState().rewardDose('a/2026-12-02', now));
+    await prefs.writeSettings(const AppSettings(nickname: '해운대 부기'));
+    await open(tester);
+    await tap(tester, '부기');
+    await tap(tester, '순위 보기');
+    expect(find.text('아직 순위에 참여하지 않았어요'), findsOneWidget);
+    expect(ranked.where((r) => r.url.path.endsWith('boogi_submit')), isEmpty);
+
+    await tap(tester, '순위에 참여하기');
+    expect(find.text('온라인 순위에 참여할까요?'), findsOneWidget);
+    final settings = (await prefs.read()).settings;
+    expect(settings.ranking, isFalse, reason: 'not before agreeing');
+    board = [
+      {
+        'rank': 1,
+        'participant': 'BG-OTHER1',
+        'nickname': '광안리 할매',
+        'points': 40,
+        'level': 2,
+      },
+    ];
+    await tap(tester, '참여하기');
+    final saved = (await prefs.read()).settings;
+    expect(saved.ranking, isTrue);
+    expect(saved.participant, startsWith('BG-'));
+    expect(saved.rankSecret, hasLength(40));
+    board.add({
+      'rank': 2,
+      'participant': saved.participant,
+      'nickname': '해운대 부기',
+      'points': 10,
+      'level': 1,
+    });
+
+    final submit = ranked.lastWhere((r) => r.url.path.endsWith('boogi_submit'));
+    expect(submit.url.host, RankingServer.host);
+    expect(submit.headers['apikey'], RankingServer.publishableKey);
+    final body = jsonDecode(submit.body) as Map<String, dynamic>;
+    expect(body['p_participant'], saved.participant);
+    expect(body['p_nickname'], '해운대 부기');
+    expect(body['p_week_start'], '2026-11-30');
+    expect(body['p_week_points'], 10);
+    expect(body.keys, isNot(contains('p_name')));
+    expect(submit.body, isNot(contains('01000000000')));
+
+    await tap(tester, '전체');
+    await tap(tester, '이번 주');
+    expect(find.text('나는 2명 중 2등이에요!'), findsOneWidget);
+    expect(find.text('해운대 부기 (나)'), findsOneWidget);
+    expect(find.text('광안리 할매'), findsOneWidget);
   });
 
   testWidgets('health records save and pay the health missions', (

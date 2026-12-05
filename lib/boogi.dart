@@ -96,6 +96,7 @@ class BoogiState {
     this.rewarded = const {},
     this.call = true,
     this.wake = false,
+    this.view3d = true,
     this.points = 0,
     this.earned = const {},
   });
@@ -127,6 +128,9 @@ class BoogiState {
   /// Starts listening for "부기야" requests as soon as the app opens, so
   /// "시리야/헤이 구글, 부기 열어 줘" works hands-free.
   final bool wake;
+
+  /// Shows 3D 부기 in the room; otherwise the drawn 부기 in its outfit.
+  final bool view3d;
 
   /// Reward points ever earned. Spending coins never lowers them, so they
   /// can rank participants.
@@ -175,6 +179,7 @@ class BoogiState {
     Set<String>? rewarded,
     bool? call,
     bool? wake,
+    bool? view3d,
     int? points,
     Map<String, int>? earned,
   }) => BoogiState(
@@ -190,6 +195,7 @@ class BoogiState {
     rewarded: rewarded ?? this.rewarded,
     call: call ?? this.call,
     wake: wake ?? this.wake,
+    view3d: view3d ?? this.view3d,
     points: points ?? this.points,
     earned: earned ?? this.earned,
   );
@@ -258,11 +264,14 @@ class BoogiState {
       coins: coins - item.price,
       owned: {...owned, item.id},
       outfit: item.id,
+      view3d: false,
     );
   }
 
-  BoogiState wear(Outfit item) =>
-      owned.contains(item.id) ? copyWith(outfit: item.id) : this;
+  /// Wearing an outfit shows the drawn 부기; the plain one shows 3D 부기.
+  BoogiState wear(Outfit item) => owned.contains(item.id)
+      ? copyWith(outfit: item.id, view3d: item.id == 'base')
+      : this;
 
   factory BoogiState.fromJson(Map<String, dynamic> json) {
     final coins = json['coins'] as int;
@@ -291,6 +300,7 @@ class BoogiState {
       rewarded: (json['rewarded'] as List<dynamic>).cast<String>().toSet(),
       call: json['call'] as bool? ?? true,
       wake: json['wake'] as bool? ?? false,
+      view3d: json['view3d'] as bool? ?? true,
       points: max(0, json['points'] as int? ?? 0),
       earned: {
         for (final entry
@@ -313,6 +323,7 @@ class BoogiState {
     'rewarded': rewarded.toList(),
     'call': call,
     'wake': wake,
+    'view3d': view3d,
     'points': points,
     'earned': earned,
   };

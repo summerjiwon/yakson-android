@@ -7,6 +7,7 @@ import 'boogi.dart';
 import 'boogi_ui.dart';
 import 'dose.dart';
 import 'interactions.dart';
+import 'ranking.dart';
 import 'tokens.dart';
 import 'voice.dart';
 
@@ -616,4 +617,229 @@ class CautionCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The online living-lab ranking: this week or all time.
+class RankingPage extends StatefulWidget {
+  const RankingPage({
+    super.key,
+    required this.me,
+    required this.load,
+    required this.onJoin,
+  });
+
+  /// This phone's participant code, when it takes part.
+  final String? me;
+  final Future<List<RankRow>> Function(String period) load;
+  final VoidCallback onJoin;
+
+  @override
+  State<RankingPage> createState() => _RankingPageState();
+}
+
+class _RankingPageState extends State<RankingPage> {
+  var _period = 'week';
+  late Future<List<RankRow>> _rows = widget.load(_period);
+
+  void _show(String period) => setState(() {
+    _period = period;
+    _rows = widget.load(period);
+  });
+
+  @override
+  void didUpdateWidget(RankingPage old) {
+    super.didUpdateWidget(old);
+    if (old.me != widget.me) _rows = widget.load(_period);
+  }
+
+  Widget _tab(String period, String label) {
+    final on = _period == period;
+    return Expanded(
+      child: Semantics(
+        selected: on,
+        child: YaksonButton(
+          label,
+          minHeight: 56,
+          size: 18,
+          background: on ? YaksonColor.boogi : YaksonColor.surface,
+          foreground: YaksonColor.primary,
+          onPressed: () => _show(period),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(RankRow row) {
+    final mine = row.participant == widget.me;
+    final medal = switch (row.rank) {
+      1 => '🥇',
+      2 => '🥈',
+      3 => '🥉',
+      _ => '${row.rank}위',
+    };
+    final name = row.nickname.isEmpty ? row.participant : row.nickname;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Semantics(
+        label:
+            '${row.rank}위 ${mine ? '나, ' : ''}$name, ${row.points}점, 레벨 ${row.level}',
+        excludeSemantics: true,
+        child: CardSurface(
+          color: mine ? YaksonColor.boogiSubtle : YaksonColor.surface,
+          child: Row(
+            children: [
+              SizedBox(
+                width: 56,
+                child: Text(
+                  medal,
+                  style: type(row.rank <= 3 ? 30 : 20, w: FontWeight.w800),
+                ),
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      mine ? '$name (나)' : name,
+                      style: type(20, w: FontWeight.w800),
+                    ),
+                    Text(
+                      '레벨 ${row.level}',
+                      style: type(16, c: YaksonColor.secondary),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                '${row.points}점',
+                style: type(22, w: FontWeight.w800, c: YaksonColor.boogiText),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(
+      automaticallyImplyLeading: false,
+      title: TextButton(
+        style: TextButton.styleFrom(minimumSize: const Size(56, 56)),
+        onPressed: () => Navigator.maybePop(context),
+        child: Text('뒤로', style: type(18, c: YaksonColor.brandStrong)),
+      ),
+    ),
+    body: SafeArea(
+      child: RefreshIndicator(
+        onRefresh: () async {
+          _show(_period);
+          await _rows.catchError((_) => <RankRow>[]);
+        },
+        child: ListView(
+          padding: const EdgeInsets.all(12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text('부기 순위', style: type(32, w: FontWeight.w800)),
+            ),
+            if (widget.me == null) ...[
+              CardSurface(
+                color: YaksonColor.boogiSubtle,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      '아직 순위에 참여하지 않았어요',
+                      style: type(22, w: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '참여하면 내 부기의 리워드 포인트가 순위에 올라가요. '
+                      '이름과 전화번호는 올라가지 않아요.',
+                      style: type(17, c: YaksonColor.secondary),
+                    ),
+                    const SizedBox(height: 12),
+                    YaksonButton(
+                      '순위에 참여하기',
+                      minHeight: 56,
+                      size: 18,
+                      onPressed: widget.onJoin,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+            Row(
+              children: [
+                _tab('week', '이번 주'),
+                const SizedBox(width: 8),
+                _tab('all', '전체'),
+              ],
+            ),
+            const SizedBox(height: 12),
+            FutureBuilder<List<RankRow>>(
+              future: _rows,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Center(child: CircularProgressIndicator()),
+                  );
+                }
+                if (snapshot.hasError) {
+                  final error = snapshot.error;
+                  return CardSurface(
+                    color: YaksonColor.neutral,
+                    child: Text(
+                      error is RankException
+                          ? error.message
+                          : '순위를 잠시 불러오지 못했어요.',
+                      style: type(18),
+                    ),
+                  );
+                }
+                final rows = snapshot.data ?? const [];
+                if (rows.isEmpty) {
+                  return CardSurface(
+                    color: YaksonColor.neutral,
+                    child: Text(
+                      _period == 'week'
+                          ? '이번 주에는 아직 점수가 없어요. 오늘 약을 먹고 1등이 되어 보세요!'
+                          : '아직 순위가 없어요.',
+                      style: type(18),
+                    ),
+                  );
+                }
+                final me = rows.where((row) => row.participant == widget.me);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (me.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Text(
+                          '나는 ${rows.length}명 중 ${me.first.rank}등이에요!',
+                          style: type(22, w: FontWeight.w800),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    for (final row in rows) _row(row),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '포인트는 약을 제때 먹고 건강 미션을 할 때만 쌓여요. '
+              '순위를 위해 약을 더 드시면 안 돼요.',
+              style: type(16, c: YaksonColor.tertiary),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

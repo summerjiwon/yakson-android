@@ -22,6 +22,7 @@ import 'health.dart';
 import 'health_ui.dart';
 import 'interactions.dart';
 import 'preferences.dart';
+import 'ranking.dart';
 import 'reminders.dart';
 import 'report.dart';
 import 'senior.dart';
@@ -50,6 +51,7 @@ class YaksonApp extends StatelessWidget {
     this.aiClient,
     this.pickImage,
     this.share,
+    this.rankingClient,
   });
 
   final DateTime Function() now;
@@ -68,6 +70,9 @@ class YaksonApp extends StatelessWidget {
   final http.Client? aiClient;
   final PickImage? pickImage;
   final ShareReport? share;
+
+  /// Talks to the ranking server. Defaults to a plain HTTP client.
+  final http.Client? rankingClient;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -103,6 +108,7 @@ class YaksonApp extends StatelessWidget {
       aiClient: aiClient,
       pickImage: pickImage,
       share: share,
+      rankingClient: rankingClient,
     ),
   );
 }
@@ -117,6 +123,7 @@ class _Home extends StatefulWidget {
     required this.aiClient,
     required this.pickImage,
     required this.share,
+    required this.rankingClient,
   });
 
   final DateTime Function() now;
@@ -127,6 +134,7 @@ class _Home extends StatefulWidget {
   final http.Client? aiClient;
   final PickImage? pickImage;
   final ShareReport? share;
+  final http.Client? rankingClient;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -201,7 +209,107 @@ class _HomeState extends State<_Home> {
     setState(() {});
     _callWhenDue();
     unawaited(_syncReminders());
+    unawaited(_pushRank());
   }
+
+  late final _rankingServer = RankingServer(client: widget.rankingClient);
+  String? _rankSent;
+  bool _rankBusy = false;
+
+  /// Sends points to the online ranking when they changed.
+  Future<void> _pushRank() async {
+    final settings = _settings;
+    if (!_loaded || !settings.ranking || _rankBusy) return;
+    if (settings.participant.isEmpty || settings.rankSecret.isEmpty) return;
+    final now = widget.now();
+    final key = [
+      settings.participant,
+      settings.nickname,
+      dayKey(weekStart(now)),
+      _boogi.weekPoints(now),
+      _boogi.points,
+      _boogi.level,
+    ].join('|');
+    if (key == _rankSent) return;
+    _rankBusy = true;
+    try {
+      await _rankingServer.submit(
+        participant: settings.participant,
+        secret: settings.rankSecret,
+        nickname: settings.nickname,
+        boogi: _boogi,
+        now: now,
+      );
+      _rankSent = key;
+    } on RankException {
+      // Tried again on the next refresh.
+    } finally {
+      _rankBusy = false;
+    }
+  }
+
+  Future<bool> _joinRanking() async {
+    if (!await _ask(
+          '온라인 순위에 참여할까요?',
+          '참여 코드, 별명, 리워드 포인트, 부기 레벨만 순위 서버에 올라가요. '
+              '이름, 전화번호, 약과 건강 기록은 올라가지 않아요. 언제든 그만둘 수 있어요.',
+          '참여하기',
+        ) ||
+        !mounted) {
+      return false;
+    }
+    var settings = _settings.withParticipant(Random.secure());
+    settings = settings.copyWith(
+      ranking: true,
+      rankSecret: settings.rankSecret.isEmpty
+          ? newRankSecret()
+          : settings.rankSecret,
+    );
+    if (!await _write(
+      () => _prefs.writeSettings(settings),
+      () => _settings = settings,
+    )) {
+      return false;
+    }
+    _rankSent = null;
+    await _pushRank();
+    return true;
+  }
+
+  Future<void> _leaveRanking() async {
+    final settings = _settings.copyWith(ranking: false);
+    try {
+      await _rankingServer.leave(
+        participant: settings.participant,
+        secret: settings.rankSecret,
+      );
+    } on RankException catch (error) {
+      _notice('${error.message} 순위에서 빠지는 것은 다음에 다시 해 주세요.');
+      return;
+    }
+    await _write(
+      () => _prefs.writeSettings(settings),
+      () => _settings = settings,
+    );
+    _rankSent = null;
+  }
+
+  Future<void> _openRanking() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => StatefulBuilder(
+        builder: (context, refresh) => RankingPage(
+          me: _settings.ranking ? _settings.participant : null,
+          load: (period) async {
+            await _pushRank();
+            return _rankingServer.leaderboard(period);
+          },
+          onJoin: () async {
+            if (await _joinRanking() && context.mounted) refresh(() {});
+          },
+        ),
+      ),
+    ),
+  );
 
   /// Keeps the phone's alarms in step with the medicine book.
   Future<void> _syncReminders() async {
@@ -351,6 +459,7 @@ class _HomeState extends State<_Home> {
       });
       _seen.addAll(_due(widget.now()).map((dose) => dose.key));
       unawaited(_syncReminders());
+      unawaited(_pushRank());
       if (await _reminders.openedFromCall()) {
         _answerNow();
       } else {
@@ -1490,6 +1599,14 @@ class _HomeState extends State<_Home> {
                 await _editNickname();
                 if (context.mounted) refresh(() {});
               },
+              onRanking: (on) async {
+                if (on) {
+                  await _joinRanking();
+                } else {
+                  await _leaveRanking();
+                }
+                if (context.mounted) refresh(() {});
+              },
             ),
           ),
         ),
@@ -1506,6 +1623,7 @@ class _HomeState extends State<_Home> {
     required VoidCallback onAiKey,
     required VoidCallback onClearAi,
     required VoidCallback onNickname,
+    required ValueChanged<bool> onRanking,
   }) => ListView(
     padding: const EdgeInsets.all(12),
     children: [
@@ -1694,7 +1812,17 @@ class _HomeState extends State<_Home> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text('리빙랩 순위', style: type(22, w: FontWeight.w800)),
-            const SizedBox(height: 6),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              minTileHeight: 64,
+              title: Text('온라인 순위 참여', style: type(20, w: FontWeight.w800)),
+              subtitle: Text(
+                '참여 코드·별명·포인트·레벨만 올라가요.',
+                style: type(17, c: YaksonColor.secondary),
+              ),
+              value: _settings.ranking,
+              onChanged: onRanking,
+            ),
             Text(
               _settings.nickname.trim().isEmpty
                   ? '순위표에는 참여 코드로 나와요. 별명을 정하면 별명으로 나와요.'
@@ -1950,6 +2078,9 @@ class _HomeState extends State<_Home> {
                         ),
                         onTalk: _talk,
                         onShop: _openShop,
+                        onRanking: _openRanking,
+                        onView: (three) =>
+                            _saveBoogi(_boogi.copyWith(view3d: three)),
                       ),
                       2 => HealthPage(
                         now: now,
