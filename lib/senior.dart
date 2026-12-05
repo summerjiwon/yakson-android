@@ -6,6 +6,7 @@ import 'boogi.dart';
 import 'boogi_ui.dart';
 import 'dose.dart';
 import 'health.dart';
+import 'interactions.dart';
 import 'tokens.dart';
 
 const _weekdays = ['월', '화', '수', '목', '금', '토', '일'];
@@ -418,6 +419,7 @@ class MedicineList extends StatelessWidget {
     required this.onEdit,
     required this.onStop,
     required this.onSettings,
+    this.extra = const [],
   });
 
   final List<Medicine> medicines;
@@ -425,6 +427,9 @@ class MedicineList extends StatelessWidget {
   final ValueChanged<Medicine> onEdit;
   final ValueChanged<Medicine> onStop;
   final VoidCallback onSettings;
+
+  /// More cards under the register button, such as photo reading.
+  final List<Widget> extra;
 
   @override
   Widget build(BuildContext context) => ListView(
@@ -436,6 +441,7 @@ class MedicineList extends StatelessWidget {
       ),
       YaksonButton('약 등록하기', onPressed: onAdd),
       const SizedBox(height: 12),
+      for (final card in extra) ...[card, const SizedBox(height: 12)],
       YaksonButton(
         '설정',
         onPressed: onSettings,
@@ -506,6 +512,8 @@ class FamilyPage extends StatelessWidget {
     required this.book,
     required this.health,
     required this.onSettings,
+    this.cautions = const [],
+    this.onReport,
   });
 
   final String name;
@@ -513,6 +521,12 @@ class FamilyPage extends StatelessWidget {
   final DoseBook book;
   final HealthLog health;
   final VoidCallback onSettings;
+
+  /// Medicines taken together that a pharmacist should look at.
+  final List<Caution> cautions;
+
+  /// Sends the living-lab report to the operator.
+  final VoidCallback? onReport;
 
   @override
   Widget build(BuildContext context) {
@@ -559,7 +573,10 @@ class FamilyPage extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           child: Text('$name · 가족 화면', style: type(28, w: FontWeight.w800)),
         ),
-        if (unsure.isNotEmpty || symptoms != null || refills.isNotEmpty) ...[
+        if (unsure.isNotEmpty ||
+            symptoms != null ||
+            refills.isNotEmpty ||
+            cautions.isNotEmpty) ...[
           CardSurface(
             color: YaksonColor.warningSubtle,
             child: Column(
@@ -590,6 +607,15 @@ class FamilyPage extends StatelessWidget {
                       '${when(key)} 불편한 곳: '
                       '${list.map((item) => item.label).join(', ')}. '
                       '약사와 상담을 권해 주세요.',
+                      style: type(18, c: YaksonColor.body),
+                    ),
+                  ),
+                for (final caution in cautions)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      '${caution.names.join(' + ')}: ${caution.title}. '
+                      '약사에게 함께 먹어도 되는지 확인해 주세요.',
                       style: type(18, c: YaksonColor.body),
                     ),
                   ),
@@ -677,6 +703,18 @@ class FamilyPage extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
+        if (onReport != null) ...[
+          YaksonButton(
+            '리빙랩 리포트 보내기',
+            subtitle: '이름·전화번호 없이 기록만 보내요',
+            onPressed: onReport,
+            minHeight: 64,
+            size: 19,
+            background: YaksonColor.brandSubtle,
+            foreground: YaksonColor.brandStrong,
+          ),
+          const SizedBox(height: 12),
+        ],
         YaksonButton(
           '설정',
           onPressed: onSettings,

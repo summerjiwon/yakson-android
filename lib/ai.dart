@@ -1,0 +1,276 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+/// One line of a conversation with 부기.
+typedef ChatTurn = ({bool fromUser, String text});
+
+/// A medicine read from a prescription photo, before the person checks it.
+typedef ReadMedicine = ({
+  String name,
+  String note,
+  List<int> minutes,
+  int? days,
+});
+
+class AiException implements Exception {
+  const AiException(this.message);
+
+  /// Korean text that can be shown to the person as is.
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+const _chatSystem = '''
+당신은 부산시 소통 캐릭터 "부기"로서 어르신의 복약·건강 생활을 돕는 말벗입니다.
+
+말투와 길이
+- 항상 존댓말로, 쉬운 낱말만 써서 1~3문장으로 짧게 답합니다.
+- 다정하고 밝게 말하되, 어려운 의학 용어나 영어는 쓰지 않습니다.
+- 목록이나 기호 없이 소리 내어 읽기 좋은 문장으로 씁니다.
+
+안전 규칙 (어떤 경우에도 지킵니다)
+- 약의 양, 시간, 중단 여부를 직접 정하거나 바꾸라고 하지 않습니다. 그런 질문에는 의사나 약사에게 확인하자고 안내합니다.
+- 약을 먹었는지 기억이 안 난다고 하면, 한 번 더 먹지 말고 남은 약을 세어 보거나 약사·보호자에게 확인하자고 합니다.
+- 가슴 통증, 숨이 참, 말이 어눌함, 한쪽 팔다리 힘 빠짐, 의식이 흐려짐, 심한 출혈 같은 응급 증상을 말하면 바로 119에 전화하라고 먼저 말합니다.
+- 병을 진단하거나 특정 약을 권하지 않습니다.
+- 외롭거나 우울하다고 하면 공감한 뒤, 가족이나 보호자와 이야기해 보자고 권합니다.
+
+아래 "오늘 정보"는 앱이 넣어 준 참고 정보입니다. 대화에 필요할 때만 씁니다.
+''';
+
+const _prescriptionPrompt = '''
+이 사진은 한국의 처방전, 약 봉투 또는 복약 안내문입니다.
+사진에서 먹는 약을 모두 찾아 주세요.
+
+- name: 약 이름을 사진에 적힌 그대로 씁니다. (예: "아모디핀정 5mg")
+- note: 복용 방법을 짧게 씁니다. (예: "식후 30분 1정")
+- times: 하루 복용 시각을 24시간 "HH:MM"으로 씁니다. 시각이 없으면 아침 "08:00", 점심 "12:30", 저녁 "18:30", 자기 전 "21:30"으로 정합니다. 하루 1회인데 시간대가 없으면 "08:00"입니다.
+- days: 처방 일수(총 투약일수)가 보이면 숫자로, 없으면 null입니다.
+
+사진에 없는 약을 지어내지 마세요. 읽을 수 없으면 medicines를 빈 배열로 둡니다.
+''';
+
+const _prescriptionSchema = {
+  'type': 'object',
+  'properties': {
+    'medicines': {
+      'type': 'array',
+      'items': {
+        'type': 'object',
+        'properties': {
+          'name': {'type': 'string'},
+          'note': {'type': 'string'},
+          'times': {
+            'type': 'array',
+            'items': {'type': 'string'},
+          },
+          'days': {
+            'anyOf': [
+              {'type': 'integer'},
+              {'type': 'null'},
+            ],
+          },
+        },
+        'required': ['name', 'note', 'times', 'days'],
+        'additionalProperties': false,
+      },
+    },
+  },
+  'required': ['medicines'],
+  'additionalProperties': false,
+};
+
+const _reviewPrompt = '''
+다음은 한 어르신이 함께 드시는 약 이름 목록입니다.
+같이 먹을 때 주의가 필요한 조합(같은 성분 중복, 출혈 위험, 심한 저혈압 등)이 있으면 쉬운 말로 짧게 알려 주세요.
+확실하지 않으면 확실하지 않다고 말하고, 마지막 문장은 항상 "정확한 내용은 약사에게 꼭 확인해 주세요."로 끝냅니다.
+약 이름만으로 성분을 알 수 없으면 그렇다고 말합니다. 3~5문장, 목록 기호 없이 씁니다.
+''';
+
+/// Talks to Claude with the key the family entered in settings.
+///
+/// Nothing is sent until a key is saved, and the key never leaves the phone
+/// except in requests to api.anthropic.com.
+class BoogiAi {
+  BoogiAi(this.apiKey, {http.Client? client})
+    : _client = client ?? http.Client();
+
+  static const model = 'claude-opus-5-5';
+  static final endpoint = Uri.parse('https://api.anthropic.com/v1/messages');
+
+  final String apiKey;
+  final http.Client _client;
+
+  Future<Map<String, dynamic>> _send(Map<String, Object?> body) async {
+    final http.Response response;
+    try {
+      response = await _client
+          .post(
+            endpoint,
+            headers: {
+              'content-type': 'application/json',
+              'x-api-key': apiKey,
+              'anthropic-version': '2026-10-21',
+              'anthropic-beta': 'server-side-fallback-2026-07-01',
+              if (kIsWeb) 'anthropic-dangerous-direct-browser-access': 'true',
+            },
+            body: jsonEncode({'model': model, 'fallbacks': 'default', ...body}),
+          )
+          .timeout(const Duration(seconds: 90));
+    } on Object {
+      throw const AiException('인터넷 연결을 확인해 주세요.');
+    }
+    final Map<String, dynamic> json;
+    try {
+      json =
+          jsonDecode(utf8.decode(response.bodyBytes)) as Map<String, dynamic>;
+    } on Object {
+      throw const AiException('부기 AI가 잠시 대답하지 못했어요.');
+    }
+    switch (response.statusCode) {
+      case 200:
+        break;
+      case 401 || 403:
+        throw const AiException('AI 키가 맞지 않아요. 설정에서 다시 넣어 주세요.');
+      case 429:
+        throw const AiException('요청이 많아요. 잠시 뒤 다시 해 주세요.');
+      default:
+        throw const AiException('부기 AI가 잠시 대답하지 못했어요.');
+    }
+    if (json['stop_reason'] == 'refusal') {
+      throw const AiException('그 이야기는 부기가 도와드리기 어려워요.');
+    }
+    return json;
+  }
+
+  static String _text(Map<String, dynamic> json) => [
+    for (final block in json['content'] as List<dynamic>)
+      if (block case {'type': 'text', 'text': final String text}) text,
+  ].join().trim();
+
+  /// A short, safe reply from 부기.
+  Future<String> chat(List<ChatTurn> turns, {required String today}) async {
+    final json = await _send({
+      'max_tokens': 2048,
+      'output_config': {'effort': 'low'},
+      'system': '$_chatSystem\n오늘 정보:\n$today',
+      'messages': [
+        for (final turn in turns)
+          {'role': turn.fromUser ? 'user' : 'assistant', 'content': turn.text},
+      ],
+    });
+    final text = _text(json);
+    if (text.isEmpty) throw const AiException('부기 AI가 잠시 대답하지 못했어요.');
+    return text;
+  }
+
+  /// Reads medicines from a prescription or pill-bag photo.
+  Future<List<ReadMedicine>> readPrescription(
+    Uint8List image,
+    String mediaType,
+  ) async {
+    final json = await _send({
+      'max_tokens': 8192,
+      'output_config': {
+        'effort': 'medium',
+        'format': {'type': 'json_schema', 'schema': _prescriptionSchema},
+      },
+      'messages': [
+        {
+          'role': 'user',
+          'content': [
+            {
+              'type': 'image',
+              'source': {
+                'type': 'base64',
+                'media_type': mediaType,
+                'data': base64Encode(image),
+              },
+            },
+            {'type': 'text', 'text': _prescriptionPrompt},
+          ],
+        },
+      ],
+    });
+    return parsePrescription(_text(json));
+  }
+
+  /// Plain-language notes on medicines taken together.
+  Future<String> reviewMedicines(List<String> names) async {
+    final json = await _send({
+      'max_tokens': 4096,
+      'output_config': {'effort': 'medium'},
+      'messages': [
+        {
+          'role': 'user',
+          'content': '$_reviewPrompt\n약 목록: ${names.join(', ')}',
+        },
+      ],
+    });
+    final text = _text(json);
+    if (text.isEmpty) throw const AiException('부기 AI가 잠시 대답하지 못했어요.');
+    return text;
+  }
+}
+
+/// The media type of a photo Claude can read, from its first bytes.
+String? imageType(Uint8List bytes) {
+  bool starts(List<int> magic, [int at = 0]) =>
+      bytes.length >= at + magic.length &&
+      [for (var i = 0; i < magic.length; i++) bytes[at + i]].join(',') ==
+          magic.join(',');
+  if (starts([0xFF, 0xD8, 0xFF])) return 'image/jpeg';
+  if (starts([0x89, 0x50, 0x4E, 0x47])) return 'image/png';
+  if (starts([0x47, 0x49, 0x46, 0x38])) return 'image/gif';
+  if (starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8)) {
+    return 'image/webp';
+  }
+  return null;
+}
+
+/// Turns the structured answer into medicines, dropping anything unusable.
+List<ReadMedicine> parsePrescription(String text) {
+  final Object? json;
+  try {
+    json = jsonDecode(text);
+  } on FormatException {
+    throw const AiException('처방전을 읽지 못했어요. 밝은 곳에서 다시 찍어 주세요.');
+  }
+  if (json case {'medicines': final List<dynamic> rows}) {
+    final read = <ReadMedicine>[];
+    for (final row in rows) {
+      if (row case {
+        'name': final String name,
+        'note': final String note,
+        'times': final List<dynamic> times,
+      } when name.trim().isNotEmpty) {
+        final minutes = <int>{
+          for (final time in times)
+            if (time is String) ?_minute(time),
+        }.toList()..sort();
+        final days = row['days'];
+        read.add((
+          name: name.trim(),
+          note: note.trim(),
+          minutes: minutes.isEmpty ? [8 * 60] : minutes,
+          days: days is int && days > 0 && days <= 365 ? days : null,
+        ));
+      }
+    }
+    return read;
+  }
+  throw const AiException('처방전을 읽지 못했어요. 밝은 곳에서 다시 찍어 주세요.');
+}
+
+int? _minute(String time) {
+  final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(time.trim());
+  if (match == null) return null;
+  final hour = int.parse(match.group(1)!);
+  final minute = int.parse(match.group(2)!);
+  if (hour > 23 || minute > 59) return null;
+  return hour * 60 + minute;
+}

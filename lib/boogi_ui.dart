@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'boogi.dart';
@@ -18,6 +20,52 @@ class BoogiLine {
 
   final String art;
   final String text;
+}
+
+/// Lets 부기 bob gently, unless the phone asks for less motion.
+///
+/// Only the position moves; the artwork itself is never changed.
+class BoogiBounce extends StatefulWidget {
+  const BoogiBounce({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  State<BoogiBounce> createState() => _BoogiBounceState();
+}
+
+class _BoogiBounceState extends State<BoogiBounce>
+    with SingleTickerProviderStateMixin {
+  late final _motion = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1400),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _motion.stop();
+    } else if (!_motion.isAnimating) {
+      unawaited(_motion.repeat(reverse: true));
+    }
+  }
+
+  @override
+  void dispose() {
+    _motion.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+    animation: _motion,
+    builder: (context, child) => Transform.translate(
+      offset: Offset(0, -8 * Curves.easeInOut.transform(_motion.value)),
+      child: child,
+    ),
+    child: widget.child,
+  );
 }
 
 class BoogiSays extends StatelessWidget {
@@ -146,10 +194,14 @@ class BoogiRoom extends StatelessWidget {
     required this.onAttend,
     required this.onShop,
     this.onVoice,
+    this.exchange,
   });
 
   final DateTime now;
   final BoogiState state;
+
+  /// The 동백전 card, when the app offers swapping coins.
+  final Widget? exchange;
   final BoogiLine line;
   final VoidCallback onPet;
   final VoidCallback onFeed;
@@ -183,10 +235,12 @@ class BoogiRoom extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Center(
-                child: boogiPicture(
-                  outfitById(state.outfit).asset,
-                  220,
-                  label: '${outfitById(state.outfit).name} 옷을 입은 부기',
+                child: BoogiBounce(
+                  child: boogiPicture(
+                    outfitById(state.outfit).asset,
+                    220,
+                    label: '${outfitById(state.outfit).name} 옷을 입은 부기',
+                  ),
                 ),
               ),
               const SizedBox(height: 12),
@@ -280,13 +334,14 @@ class BoogiRoom extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 12),
-        CardSurface(
-          color: YaksonColor.neutral,
-          child: Text(
-            '모은 코인은 지금은 체험용이에요. 동백전 전환은 부산시·운영사와 협의한 뒤에 열 수 있어요.',
-            style: type(17, c: YaksonColor.secondary),
-          ),
-        ),
+        exchange ??
+            CardSurface(
+              color: YaksonColor.neutral,
+              child: Text(
+                '모은 코인은 지금은 체험용이에요. 동백전 전환은 부산시·운영사와 협의한 뒤에 열 수 있어요.',
+                style: type(17, c: YaksonColor.secondary),
+              ),
+            ),
         const SizedBox(height: 12),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -491,7 +546,8 @@ enum Talk {
   soso('그저 그래요'),
   unwell('몸이 불편해요'),
   nextDose('다음 약이 뭐예요?'),
-  forgot('약 먹었는지 기억이 안 나요');
+  forgot('약 먹었는지 기억이 안 나요'),
+  free('자유롭게 이야기하기');
 
   const Talk(this.label);
 

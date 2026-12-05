@@ -1,34 +1,73 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
+import 'package:share_plus/share_plus.dart';
+
+import 'ai.dart';
 
 import 'boogi.dart';
 import 'boogi_ui.dart';
 import 'dose.dart';
+import 'extras_ui.dart';
 import 'forms.dart';
 import 'health.dart';
 import 'health_ui.dart';
+import 'interactions.dart';
 import 'preferences.dart';
+import 'reminders.dart';
+import 'report.dart';
 import 'senior.dart';
 import 'tokens.dart';
+import 'voice.dart';
 
 typedef DialPhone = Future<bool> Function(String number);
 typedef Speak = Future<void> Function(String text);
 
+/// Picks a photo and returns its bytes, or null when cancelled.
+typedef PickImage = Future<Uint8List?> Function(ImageSource source);
+
+/// Hands a finished report to the phone's share sheet.
+typedef ShareReport = Future<void> Function(String fileName, String json);
+
 void main() => runApp(const YaksonApp());
 
 class YaksonApp extends StatelessWidget {
-  const YaksonApp({super.key, this.now = DateTime.now, this.dial, this.speak});
+  const YaksonApp({
+    super.key,
+    this.now = DateTime.now,
+    this.dial,
+    this.speak,
+    this.reminders,
+    this.listen,
+    this.aiClient,
+    this.pickImage,
+    this.share,
+  });
 
   final DateTime Function() now;
   final DialPhone? dial;
 
   /// Reads 부기's words aloud. Defaults to the device text-to-speech engine.
   final Speak? speak;
+
+  /// Schedules phone notifications. Defaults to the device's own alarms.
+  final Reminders? reminders;
+
+  /// Hears one spoken request. Defaults to the device speech recognizer.
+  final Listen? listen;
+
+  /// Sends requests to Claude. Defaults to a plain HTTP client.
+  final http.Client? aiClient;
+  final PickImage? pickImage;
+  final ShareReport? share;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -55,16 +94,39 @@ class YaksonApp extends StatelessWidget {
         constraints: BoxConstraints(minHeight: 56),
       ),
     ),
-    home: _Home(now: now, dial: dial, speak: speak),
+    home: _Home(
+      now: now,
+      dial: dial,
+      speak: speak,
+      reminders: reminders,
+      listen: listen,
+      aiClient: aiClient,
+      pickImage: pickImage,
+      share: share,
+    ),
   );
 }
 
 class _Home extends StatefulWidget {
-  const _Home({required this.now, required this.dial, required this.speak});
+  const _Home({
+    required this.now,
+    required this.dial,
+    required this.speak,
+    required this.reminders,
+    required this.listen,
+    required this.aiClient,
+    required this.pickImage,
+    required this.share,
+  });
 
   final DateTime Function() now;
   final DialPhone? dial;
   final Speak? speak;
+  final Reminders? reminders;
+  final Listen? listen;
+  final http.Client? aiClient;
+  final PickImage? pickImage;
+  final ShareReport? share;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -82,6 +144,13 @@ class _HomeState extends State<_Home> {
   DoseBook _book = const DoseBook();
   BoogiState _boogi = const BoogiState();
   HealthLog _health = const HealthLog();
+  AppSettings _settings = const AppSettings();
+  late final Reminders _reminders;
+  String? _planned;
+  bool _askedPermission = false;
+
+  /// Dose keys 부기 should ring again for, and when.
+  final _snoozed = <String, DateTime>{};
   Guardian? _guardian;
   String _name = '';
   DataSection? _damaged;
@@ -108,6 +177,9 @@ class _HomeState extends State<_Home> {
     super.initState();
     _clock = Timer.periodic(const Duration(seconds: 15), (_) => _refresh());
     _lifecycle = AppLifecycleListener(onResume: _refresh);
+    _reminders =
+        widget.reminders ??
+        (kIsWeb ? const NoReminders() : DeviceReminders(onTap: _answerNow));
     unawaited(_load());
   }
 
@@ -115,6 +187,55 @@ class _HomeState extends State<_Home> {
     if (!_loaded || !mounted) return;
     setState(() {});
     _callWhenDue();
+    unawaited(_syncReminders());
+  }
+
+  /// Keeps the phone's alarms in step with the medicine book.
+  Future<void> _syncReminders() async {
+    final now = widget.now();
+    final plan = [
+      ...planReminders(_book, now, call: _boogi.call),
+      for (final MapEntry(:key, :value) in _snoozed.entries)
+        if (value.isAfter(now))
+          Reminder(
+            id: 40000 + value.hour * 60 + value.minute,
+            at: value,
+            title: '부기가 다시 전화했어요',
+            body: '${_nameOf(key)} 드실 시간이에요.',
+            call: _boogi.call,
+          ),
+    ];
+    final key = plan.join('|');
+    if (key == _planned) return;
+    _planned = key;
+    try {
+      if (!_askedPermission && plan.isNotEmpty) {
+        _askedPermission = true;
+        await _reminders.requestPermission();
+      }
+      await _reminders.sync(plan);
+    } on Object {
+      _planned = null;
+    }
+  }
+
+  String _nameOf(String key) =>
+      _book
+          .near(widget.now())
+          .where((dose) => dose.key == key)
+          .firstOrNull
+          ?.name ??
+      '약';
+
+  /// Opened from a 부기 notification: the ring already happened, so go
+  /// straight to asking about the medicine.
+  void _answerNow() {
+    if (!_loaded || !mounted) return;
+    final due = _recordable(widget.now());
+    if (due.isEmpty) return;
+    final group = due.where((dose) => dose.due == due.first.due).toList();
+    _seen.addAll(group.map((dose) => dose.key));
+    unawaited(_record(group, call: true));
   }
 
   @override
@@ -128,15 +249,72 @@ class _HomeState extends State<_Home> {
   List<Dose> _recordable(DateTime now) =>
       _book.near(now).where((dose) => dose.canRecord(now)).toList();
 
+  /// Doses whose time has come and that are still open, so 부기 rings at the
+  /// dose time rather than when the recording window opens.
+  List<Dose> _due(DateTime now) =>
+      _recordable(now).where((dose) => !now.isBefore(dose.due)).toList();
+
   /// When a dose time arrives while the app is open, 부기 calls like a video call.
   void _callWhenDue() {
     final now = widget.now();
-    final due = _recordable(now);
+    final due = _due(now);
     final fresh = due.where((dose) => !_seen.contains(dose.key)).toList();
     _seen.addAll(due.map((dose) => dose.key));
-    if (fresh.isEmpty || _dialogOpen || _busy || _family) return;
-    final group = due.where((dose) => dose.due == fresh.first.due).toList();
-    unawaited(_record(group, call: true));
+    final again = due
+        .where((dose) => !(_snoozed[dose.key]?.isAfter(now) ?? true))
+        .toList();
+    if (_dialogOpen || _busy || _family) return;
+    final first = fresh.firstOrNull ?? again.firstOrNull;
+    if (first == null) return;
+    final group = due.where((dose) => dose.due == first.due).toList();
+    for (final dose in group) {
+      _snoozed.remove(dose.key);
+    }
+    unawaited(_boogi.call ? _ring(group) : _record(group, call: true));
+  }
+
+  /// Shows 부기's incoming call. Answering asks about the medicine; later
+  /// rings again in ten minutes.
+  Future<void> _ring(List<Dose> doses) async {
+    if (_dialogOpen) return;
+    final names = doses.map((dose) => dose.name).join(', ');
+    _dialogOpen = true;
+    var rings = 0;
+    final bool? answered;
+    try {
+      answered = await Navigator.of(context).push<bool>(
+        MaterialPageRoute(
+          fullscreenDialog: true,
+          builder: (_) => BoogiCallScreen(
+            name: _displayName,
+            medicines: names,
+            time: clockText(doses.first.due),
+            onRing: () => unawaited(
+              _speak(
+                rings++ == 0
+                    ? '따르릉, 따르릉. $_displayName, 부기예요. $names 드실 시간이에요.'
+                    : '따르릉, 따르릉. 부기 전화예요.',
+              ),
+            ),
+          ),
+        ),
+      );
+    } finally {
+      _dialogOpen = false;
+    }
+    if (!mounted) return;
+    if (answered == true) {
+      await _record(doses, call: true);
+      return;
+    }
+    final at = widget.now().add(const Duration(minutes: 10));
+    setState(() {
+      for (final dose in doses) {
+        _snoozed[dose.key] = at;
+      }
+    });
+    _say(BoogiLine(BoogiArt.hello.asset, '알겠어요. 10분 뒤에 다시 전화할게요.'));
+    unawaited(_syncReminders());
   }
 
   Future<void> _load() async {
@@ -155,9 +333,12 @@ class _HomeState extends State<_Home> {
         _name = saved.name;
         _boogi = saved.boogi;
         _health = saved.health;
+        _settings = saved.settings;
         _loaded = true;
       });
-      _seen.addAll(_recordable(widget.now()).map((dose) => dose.key));
+      _seen.addAll(_due(widget.now()).map((dose) => dose.key));
+      unawaited(_syncReminders());
+      if (await _reminders.openedFromCall()) _answerNow();
     } on DamagedSection catch (error) {
       if (mounted) setState(() => _damaged = error.section);
     } on Object {
@@ -248,6 +429,7 @@ class _HomeState extends State<_Home> {
       await save();
       if (!mounted) return false;
       setState(apply);
+      unawaited(_syncReminders());
       return true;
     } on Object {
       if (mounted) _notice('저장할 수 없어요. 다시 시도해 주세요.');
@@ -282,9 +464,18 @@ class _HomeState extends State<_Home> {
           builder: (_) => MedicineForm(
             medicine: medicine,
             now: widget.now,
-            onSave: (draft) => _saveBook(
-              _book.saveMedicine(draft, widget.now(), previous: medicine),
-            ),
+            onSave: (draft) async {
+              final before = checkInteractions(_book.medicines).length;
+              final saved = await _saveBook(
+                _book.saveMedicine(draft, widget.now(), previous: medicine),
+              );
+              if (saved) {
+                WidgetsBinding.instance.addPostFrameCallback(
+                  (_) => unawaited(_warnInteractions(before)),
+                );
+              }
+              return saved;
+            },
           ),
         ),
       );
@@ -467,6 +658,11 @@ class _HomeState extends State<_Home> {
     }
     if (!mounted || answer == null) return;
     final (selected, choice) = answer;
+    await _apply(selected, choice);
+  }
+
+  /// Saves one answer about one dose and lets 부기 respond.
+  Future<void> _apply(Dose selected, _Answer choice) async {
     final now = widget.now();
     switch (choice) {
       case _Answer.notYet:
@@ -656,6 +852,8 @@ class _HomeState extends State<_Home> {
                 : '다음 약: ${clockText(next.due)} ${next.name}',
           ),
         );
+      case Talk.free:
+        await _openChat();
       case Talk.forgot:
         _say(
           BoogiLine(
@@ -664,6 +862,470 @@ class _HomeState extends State<_Home> {
           ),
         );
     }
+  }
+
+  Listen? get _listener =>
+      widget.listen ?? (kIsWeb ? null : (_device ??= DeviceListener()).call);
+  DeviceListener? _device;
+
+  BoogiAi? get _ai => _settings.hasAi
+      ? BoogiAi(_settings.aiKey.trim(), client: widget.aiClient)
+      : null;
+
+  /// "부기야" button: hears one request and acts on it.
+  Future<void> _voice() async {
+    final listen = _listener;
+    if (listen == null) {
+      _notice('이 기기에서는 음성 인식을 쓸 수 없어요.');
+      return;
+    }
+    final heard = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => VoiceSheet(listen: listen),
+    );
+    if (heard == null || !mounted) return;
+    await _command(heard);
+  }
+
+  Future<void> _command(String heard) async {
+    final now = widget.now();
+    final due = _recordable(now);
+    final group = due
+        .where((dose) => dose.due == due.firstOrNull?.due)
+        .toList();
+    switch (parseVoice(heard)) {
+      case VoiceCommand.taken || VoiceCommand.unsure when group.isEmpty:
+        _say(
+          BoogiLine(
+            BoogiArt.teacher.asset,
+            '지금 기록할 약이 없어요. 약 시간 한 시간 전부터 두 시간 뒤까지 기록할 수 있어요.',
+          ),
+        );
+      case VoiceCommand.taken:
+        if (group.length == 1) {
+          await _apply(group.single, _Answer.taken);
+        } else {
+          await _record(group);
+        }
+      case VoiceCommand.unsure:
+        if (group.length == 1) {
+          await _apply(group.single, _Answer.unsure);
+        } else {
+          await _record(group);
+        }
+      case VoiceCommand.notYet:
+        _say(
+          BoogiLine(BoogiArt.hello.asset, '괜찮아요. 물과 함께 드시고 "약 먹었어"라고 말씀해 주세요.'),
+        );
+      case VoiceCommand.nextDose:
+        final next = _book
+            .near(now)
+            .where((dose) => dose.status(now) == DoseStatus.scheduled)
+            .firstOrNull;
+        _say(
+          BoogiLine(
+            BoogiArt.teacher.asset,
+            next == null
+                ? '예정된 약이 없어요.'
+                : '다음 약은 ${clockText(next.due)} ${next.name}이에요.',
+          ),
+        );
+      case VoiceCommand.emergency:
+        unawaited(_speak('119에 전화할까요?'));
+        if (await _ask(
+              '119에 전화할까요?',
+              '"$heard"라고 들었어요. 위급하면 바로 119에 전화하세요.',
+              '119 전화',
+            ) &&
+            mounted) {
+          await _call(_emergencyNumber);
+        }
+      case VoiceCommand.unwell:
+        await _checkSymptoms();
+      case VoiceCommand.callGuardian:
+        _guardianAction();
+      case VoiceCommand.water:
+        final day = _health.on(now);
+        await _saveHealth(day.copyWith(water: day.water + 1));
+        if (mounted) {
+          _say(
+            BoogiLine(
+              BoogiArt.good.asset,
+              '물 한 잔 기록했어요. 오늘 ${day.water + 1}컵이에요.',
+            ),
+          );
+        }
+      case VoiceCommand.walk:
+        setState(() => _tab = 2);
+        _say(BoogiLine(BoogiArt.cheer.asset, '잘하셨어요! 건강 탭에서 걸은 시간을 눌러 주세요.'));
+      case VoiceCommand.attend:
+        await _grow(
+          _boogi.claim(Mission.attendance, now),
+          BoogiLine(BoogiArt.proud.asset, '출석 완료! 오늘도 반가워요.'),
+        );
+      case VoiceCommand.feed:
+        if (_boogi.canFeed(now)) {
+          await _grow(
+            _boogi.feed(now),
+            BoogiLine(BoogiArt.faceEating.asset, '냠냠, 맛있어요! 고마워요.'),
+          );
+        } else {
+          _say(BoogiLine(BoogiArt.faceCalm.asset, '오늘은 배불러요. 고마워요!'));
+        }
+      case VoiceCommand.chat:
+        if (_settings.hasAi) {
+          await _openChat(first: heard);
+        } else {
+          _say(
+            BoogiLine(
+              BoogiArt.confused.asset,
+              '"$heard"라고 들었어요. "약 먹었어", "다음 약 뭐야", "딸한테 전화해 줘"처럼 말씀해 주세요.',
+            ),
+          );
+        }
+    }
+  }
+
+  /// What 부기 AI may know about today. No phone numbers are included.
+  String _todayInfo() {
+    final now = widget.now();
+    final doses = _book.onDay(now);
+    final status = {
+      DoseStatus.taken: '먹음',
+      DoseStatus.scheduled: '예정',
+      DoseStatus.missed: '놓침',
+      DoseStatus.unsure: '기억 안 남',
+    };
+    return [
+      '호칭: $_displayName',
+      '지금: ${now.month}월 ${now.day}일 ${clockText(now)}',
+      if (doses.isEmpty) '오늘 약: 없음',
+      for (final dose in doses)
+        '오늘 약: ${clockText(dose.due)} ${dose.name} (${status[dose.status(now)]})',
+      '부기 레벨: ${_boogi.level}, 코인: ${_boogi.coins}',
+    ].join('\n');
+  }
+
+  Future<bool> _needAi(String feature) async {
+    if (_settings.hasAi) return true;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text('$feature은 AI 키가 필요해요'),
+        content: const Text(
+          '가족이 설정 > 부기 AI에서 Anthropic API 키를 넣으면 쓸 수 있어요. '
+          '키가 없어도 복약 알림과 기록은 모두 쓸 수 있어요.',
+        ),
+        actions: [_dialogCancel(context, label: '확인')],
+      ),
+    );
+    return false;
+  }
+
+  Future<void> _openChat({String? first}) async {
+    if (!await _needAi('부기 AI 대화') || !mounted) return;
+    final ai = _ai!;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ChatPage(
+          name: _displayName,
+          first: first,
+          listen: _listener,
+          speak: (text) => unawaited(_speak(text)),
+          reply: (turns) => ai.chat(turns, today: _todayInfo()),
+        ),
+      ),
+    );
+  }
+
+  Future<Uint8List?> _pick(ImageSource source) async {
+    final pick = widget.pickImage;
+    if (pick != null) return pick(source);
+    final file = await ImagePicker().pickImage(
+      source: source,
+      maxWidth: 2000,
+      maxHeight: 2000,
+      imageQuality: 85,
+    );
+    return file?.readAsBytes();
+  }
+
+  /// Reads medicines from a prescription photo, then lets the family check
+  /// every one before it is saved.
+  Future<void> _scan() async {
+    if (!await _needAi('처방전 사진 읽기') || !mounted) return;
+    final source = await showModalBottomSheet<ImageSource>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('처방전이나 약 봉투의 글자가 잘 보이게 찍어 주세요.', style: type(19)),
+              const SizedBox(height: 12),
+              YaksonButton(
+                '사진 찍기',
+                minHeight: 60,
+                size: 20,
+                onPressed: () => Navigator.pop(context, ImageSource.camera),
+              ),
+              const SizedBox(height: 8),
+              YaksonButton(
+                '앨범에서 고르기',
+                minHeight: 60,
+                size: 20,
+                background: YaksonColor.neutral,
+                foreground: YaksonColor.primary,
+                onPressed: () => Navigator.pop(context, ImageSource.gallery),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (source == null || !mounted) return;
+    final Uint8List? image;
+    try {
+      image = await _pick(source);
+    } on Object {
+      if (mounted) _notice('사진을 열 수 없어요. 카메라·사진 권한을 확인해 주세요.');
+      return;
+    }
+    if (image == null || !mounted) return;
+    final mediaType = imageType(image);
+    if (mediaType == null) {
+      _notice('JPG나 PNG 사진만 읽을 수 있어요.');
+      return;
+    }
+    final ai = _ai!;
+    final reading = ai.readPrescription(image, mediaType);
+    unawaited(
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          content: Row(
+            children: [
+              const CircularProgressIndicator(),
+              const SizedBox(width: 16),
+              Expanded(child: Text('부기가 처방전을 읽고 있어요...', style: type(19))),
+            ],
+          ),
+        ),
+      ),
+    );
+    List<ReadMedicine>? read;
+    String? error;
+    try {
+      read = await reading;
+    } on AiException catch (failure) {
+      error = failure.message;
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop();
+    if (error != null || read == null) {
+      _notice(error ?? '처방전을 읽지 못했어요.');
+      return;
+    }
+    final chosen = await Navigator.of(context).push<List<ReadMedicine>>(
+      MaterialPageRoute(builder: (_) => PrescriptionReview(read: read!)),
+    );
+    if (chosen == null || chosen.isEmpty || !mounted) return;
+    final now = widget.now();
+    final before = checkInteractions(_book.medicines).length;
+    var book = _book;
+    for (final item in chosen) {
+      book = book.saveMedicine((
+        name: item.name,
+        note: item.note,
+        times: [for (final minute in item.minutes) (id: null, minute: minute)],
+        refill: item.days == null ? null : calendarDay(now, item.days!),
+      ), now);
+    }
+    if (!await _saveBook(book) || !mounted) return;
+    _say(
+      BoogiLine(
+        BoogiArt.good.asset,
+        '약 ${chosen.length}개를 등록했어요. 시간이 되면 부기가 전화할게요.',
+      ),
+    );
+    await _warnInteractions(before);
+  }
+
+  /// After a medicine is added, points out new risky combinations.
+  Future<void> _warnInteractions(int before) async {
+    final cautions = checkInteractions(_book.medicines);
+    if (cautions.length <= before || !mounted) return;
+    unawaited(_speak('함께 드시는 약 중에 약사에게 확인할 조합이 있어요.'));
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('약사에게 확인해 주세요'),
+        content: CautionCard(cautions: cautions),
+        actions: [_dialogCancel(context, label: '확인')],
+      ),
+    );
+  }
+
+  Future<void> _askAiAboutMedicines() async {
+    if (!await _needAi('부기 AI 약 확인') || !mounted) return;
+    final names = [
+      for (final medicine in _book.medicines)
+        if (medicine.active) medicine.name,
+    ];
+    if (names.isEmpty) {
+      _notice('등록한 약이 없어요.');
+      return;
+    }
+    final answer = _ai!.reviewMedicines(names);
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('부기 AI의 약 확인'),
+        content: FutureBuilder<String>(
+          future: answer,
+          builder: (context, snapshot) => switch (snapshot) {
+            AsyncSnapshot(hasData: true, :final data?) => Text(
+              data,
+              style: type(19),
+            ),
+            AsyncSnapshot(:final AiException error) => Text(
+              error.message,
+              style: type(19, c: YaksonColor.dangerText),
+            ),
+            AsyncSnapshot(hasError: true) => Text(
+              '부기 AI가 잠시 대답하지 못했어요.',
+              style: type(19, c: YaksonColor.dangerText),
+            ),
+            _ => const Center(child: CircularProgressIndicator()),
+          },
+        ),
+        actions: [_dialogCancel(context, label: '닫기')],
+      ),
+    );
+  }
+
+  /// Shares the living-lab report: no name, phone number or AI key.
+  Future<void> _sendReport() async {
+    var settings = _settings;
+    if (settings.participant.isEmpty) {
+      settings = settings.withParticipant(Random.secure());
+      if (!await _write(
+            () => _prefs.writeSettings(settings),
+            () => _settings = settings,
+          ) ||
+          !mounted) {
+        return;
+      }
+    }
+    final now = widget.now();
+    final json = reportText(
+      buildReport(
+        participant: settings.participant,
+        now: now,
+        book: _book,
+        health: _health,
+        boogi: _boogi,
+      ),
+    );
+    final file = 'boogi-${settings.participant}-${dayKey(now)}.json';
+    try {
+      final share = widget.share;
+      if (share != null) {
+        await share(file, json);
+      } else {
+        await SharePlus.instance.share(
+          ShareParams(
+            subject: '부기야, 부탁해! 리빙랩 리포트 ${settings.participant}',
+            files: [
+              XFile.fromData(
+                Uint8List.fromList(utf8.encode(json)),
+                mimeType: 'application/json',
+                name: file,
+              ),
+            ],
+            fileNameOverrides: [file],
+          ),
+        );
+      }
+    } on Object {
+      await Clipboard.setData(ClipboardData(text: json));
+      if (mounted) _notice('공유할 수 없어 리포트를 복사했어요. 메시지에 붙여 넣어 주세요.');
+    }
+  }
+
+  Future<void> _requestExchange() async {
+    final now = widget.now();
+    final next = _boogi.requestExchange(now);
+    if (identical(next, _boogi)) return;
+    final amount = _boogi.coins - next.coins;
+    if (!await _ask(
+          '동백전으로 바꿀까요?',
+          '코인 $amount개를 신청해요. 리빙랩 리포트를 보내면 운영팀이 확인한 뒤 동백전으로 넣어 드려요.',
+          '신청하기',
+        ) ||
+        !mounted) {
+      return;
+    }
+    await _grow(
+      next,
+      BoogiLine(
+        BoogiArt.proud.asset,
+        '코인 $amount개를 동백전으로 신청했어요. 가족 화면에서 리포트를 보내 주세요.',
+      ),
+    );
+  }
+
+  Future<void> _editAiKey() async {
+    var draft = '';
+    final key = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('부기 AI 키'),
+        content: TextField(
+          obscureText: true,
+          autocorrect: false,
+          enableSuggestions: false,
+          onChanged: (value) => draft = value,
+          decoration: const InputDecoration(
+            labelText: 'Anthropic API 키',
+            helperText: '키는 이 기기에만 저장돼요.',
+          ),
+        ),
+        actions: [
+          _dialogCancel(context),
+          YaksonButton(
+            '저장',
+            minHeight: 56,
+            size: 18,
+            onPressed: () => Navigator.pop(context, draft.trim()),
+          ),
+        ],
+      ),
+    );
+    if (key == null || key.isEmpty || !mounted) return;
+    final settings = _settings.copyWith(aiKey: key);
+    await _write(
+      () => _prefs.writeSettings(settings),
+      () => _settings = settings,
+    );
+  }
+
+  Future<void> _clearAiKey() async {
+    final settings = _settings.copyWith(aiKey: '');
+    await _write(
+      () => _prefs.writeSettings(settings),
+      () => _settings = settings,
+    );
   }
 
   Future<void> _openShop() => Navigator.of(context).push<void>(
@@ -702,7 +1364,7 @@ class _HomeState extends State<_Home> {
             ),
           ),
           body: SafeArea(
-            child: _settings(
+            child: _settingsList(
               onGuardian: () async {
                 await _editGuardian();
                 if (context.mounted) refresh(() {});
@@ -715,6 +1377,18 @@ class _HomeState extends State<_Home> {
                 await _saveBoogi(_boogi.copyWith(voice: on));
                 if (context.mounted) refresh(() {});
               },
+              onCall: (on) async {
+                await _saveBoogi(_boogi.copyWith(call: on));
+                if (context.mounted) refresh(() {});
+              },
+              onAiKey: () async {
+                await _editAiKey();
+                if (context.mounted) refresh(() {});
+              },
+              onClearAi: () async {
+                await _clearAiKey();
+                if (context.mounted) refresh(() {});
+              },
             ),
           ),
         ),
@@ -722,10 +1396,13 @@ class _HomeState extends State<_Home> {
     ),
   );
 
-  Widget _settings({
+  Widget _settingsList({
     required VoidCallback onGuardian,
     required VoidCallback onName,
     required ValueChanged<bool> onVoice,
+    required ValueChanged<bool> onCall,
+    required VoidCallback onAiKey,
+    required VoidCallback onClearAi,
   }) => ListView(
     padding: const EdgeInsets.all(12),
     children: [
@@ -793,6 +1470,95 @@ class _HomeState extends State<_Home> {
           onChanged: onVoice,
         ),
       ),
+      const SizedBox(height: 12),
+      CardSurface(
+        padding: const EdgeInsets.fromLTRB(24, 12, 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              minTileHeight: 64,
+              title: Text('부기 전화로 알림', style: type(20, w: FontWeight.w800)),
+              subtitle: Text(
+                '약 먹을 시간에 앱이 꺼져 있어도 부기가 전화처럼 울려요.',
+                style: type(17, c: YaksonColor.secondary),
+              ),
+              value: _boogi.call,
+              onChanged: onCall,
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 12, bottom: 8),
+              child: YaksonButton(
+                '알림 권한 확인',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.neutral,
+                foreground: YaksonColor.primary,
+                onPressed: () async {
+                  await _reminders.requestPermission();
+                  if (_reminders case final DeviceReminders device) {
+                    await device.requestExactAlarms();
+                  }
+                  _planned = null;
+                  await _syncReminders();
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+      CardSurface(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('부기 AI', style: type(22, w: FontWeight.w800)),
+            const SizedBox(height: 6),
+            Text(
+              _settings.hasAi
+                  ? '연결됨 · 자유 대화, 처방전 사진 읽기, 약 확인을 쓸 수 있어요.'
+                  : 'Anthropic API 키를 넣으면 자유 대화, 처방전 사진 읽기, 약 확인을 쓸 수 있어요.',
+              style: type(18, c: YaksonColor.secondary),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '대화 내용, 호칭, 약 이름과 처방전 사진이 Anthropic으로 보내져요. '
+              '보호자 전화번호는 보내지 않아요.',
+              style: type(16, c: YaksonColor.tertiary),
+            ),
+            const SizedBox(height: 12),
+            YaksonButton(
+              _settings.hasAi ? 'AI 키 바꾸기' : 'AI 키 넣기',
+              minHeight: 56,
+              size: 18,
+              background: YaksonColor.brandSubtle,
+              foreground: YaksonColor.brandStrong,
+              onPressed: onAiKey,
+            ),
+            if (_settings.hasAi) ...[
+              const SizedBox(height: 8),
+              YaksonButton(
+                'AI 키 지우기',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.surface,
+                foreground: YaksonColor.dangerText,
+                onPressed: onClearAi,
+              ),
+            ],
+          ],
+        ),
+      ),
+      if (_settings.participant.isNotEmpty) ...[
+        const SizedBox(height: 12),
+        CardSurface(
+          child: Text(
+            '리빙랩 참여 코드 ${_settings.participant}',
+            style: type(18, w: FontWeight.w700),
+          ),
+        ),
+      ],
       const SizedBox(height: 12),
       CardSurface(
         color: YaksonColor.neutral,
@@ -922,6 +1688,26 @@ class _HomeState extends State<_Home> {
                     '부기야, 부탁해! 체험판',
                     style: type(15, c: YaksonColor.secondary),
                   ),
+                  if (!_family)
+                    TextButton.icon(
+                      style: TextButton.styleFrom(
+                        minimumSize: const Size(56, 56),
+                        backgroundColor: YaksonColor.boogiSubtle,
+                      ),
+                      onPressed: _voice,
+                      icon: const Icon(
+                        Icons.mic_rounded,
+                        color: YaksonColor.boogiText,
+                      ),
+                      label: Text(
+                        '부기야',
+                        style: type(
+                          17,
+                          w: FontWeight.w800,
+                          c: YaksonColor.boogiText,
+                        ),
+                      ),
+                    ),
                   TextButton(
                     style: TextButton.styleFrom(
                       minimumSize: const Size(56, 56),
@@ -947,6 +1733,8 @@ class _HomeState extends State<_Home> {
                       book: _book,
                       health: _health,
                       onSettings: _openSettings,
+                      cautions: checkInteractions(_book.medicines),
+                      onReport: _sendReport,
                     )
                   : switch (_tab) {
                       0 => SeniorHome(
@@ -1001,6 +1789,10 @@ class _HomeState extends State<_Home> {
                         ),
                         onTalk: _talk,
                         onShop: _openShop,
+                        exchange: ExchangeCard(
+                          state: _boogi,
+                          onRequest: _requestExchange,
+                        ),
                       ),
                       2 => HealthPage(
                         now: now,
@@ -1015,6 +1807,22 @@ class _HomeState extends State<_Home> {
                         onEdit: _editMedicine,
                         onStop: _stopMedicine,
                         onSettings: _openSettings,
+                        extra: [
+                          YaksonButton(
+                            '처방전 사진으로 등록',
+                            subtitle: '부기 AI가 약 이름과 시간을 읽어요',
+                            minHeight: 64,
+                            size: 19,
+                            background: YaksonColor.boogiSubtle,
+                            foreground: YaksonColor.boogiText,
+                            onPressed: _scan,
+                          ),
+                          if (_book.medicines.any((item) => item.active))
+                            CautionCard(
+                              cautions: checkInteractions(_book.medicines),
+                              onAskAi: _askAiAboutMedicines,
+                            ),
+                        ],
                       ),
                     },
             ),

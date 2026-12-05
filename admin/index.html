@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>부기야, 부탁해! 리빙랩 운영 화면</title>
+<style>
+  :root {
+    --canvas: #f2f4f6; --surface: #ffffff; --line: #e5e8eb;
+    --ink: #191f28; --body: #333d4b; --muted: #6b7684;
+    --brand: #0b8a5b; --brand-strong: #076b46; --brand-subtle: #e6f6ef;
+    --warn: #8a5200; --warn-subtle: #fff4e0;
+    --danger: #c4271f; --danger-subtle: #fdecec;
+    --boogi: #ffd400; --boogi-subtle: #fff7cc;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--canvas); color: var(--body);
+    font: 16px/1.5 "Noto Sans KR", "Apple SD Gothic Neo", "Malgun Gothic", system-ui, sans-serif;
+  }
+  header {
+    background: var(--boogi-subtle); padding: 20px 24px;
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between;
+  }
+  h1 { margin: 0; font-size: 24px; color: var(--ink); }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: 14px; }
+  main { max-width: 1180px; margin: 0 auto; padding: 20px 16px 48px; }
+  .controls { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  button, label.file {
+    font: inherit; font-weight: 700; border: 0; border-radius: 12px;
+    padding: 10px 16px; cursor: pointer; background: var(--brand-strong); color: #fff;
+  }
+  button.quiet { background: var(--surface); color: var(--ink); border: 1px solid var(--line); }
+  label.file input { display: none; }
+  .drop {
+    border: 2px dashed var(--line); border-radius: 20px; background: var(--surface);
+    padding: 28px; text-align: center; color: var(--muted); margin-bottom: 16px;
+  }
+  .drop.over { border-color: var(--brand); background: var(--brand-subtle); }
+  .tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin-bottom: 16px; }
+  .tile { background: var(--surface); border-radius: 20px; padding: 18px 20px; }
+  .tile .label { color: var(--muted); font-size: 14px; }
+  .tile .value { color: var(--ink); font-size: 34px; font-weight: 800; line-height: 1.2; }
+  .tile .sub { color: var(--muted); font-size: 13px; }
+  .card { background: var(--surface); border-radius: 20px; padding: 20px; margin-bottom: 16px; }
+  .card h2 { margin: 0 0 4px; font-size: 19px; color: var(--ink); }
+  .card .note { margin: 0 0 12px; color: var(--muted); font-size: 14px; }
+  .chart { position: relative; }
+  .chart svg { width: 100%; height: 240px; display: block; }
+  .chart .axis { fill: var(--muted); font-size: 11px; }
+  .chart .grid { stroke: var(--line); stroke-width: 1; }
+  .chart .bar { fill: var(--brand); }
+  .chart .hit { fill: transparent; cursor: default; }
+  .chart .hit:hover + .bar, .chart g:hover .bar { fill: var(--brand-strong); }
+  .tip {
+    position: absolute; pointer-events: none; background: var(--ink); color: #fff;
+    border-radius: 8px; padding: 6px 10px; font-size: 13px; white-space: nowrap;
+    transform: translate(-50%, -110%); display: none;
+  }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th, td { text-align: left; padding: 10px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 700; position: sticky; top: 0; background: var(--surface); }
+  td.num { font-variant-numeric: tabular-nums; }
+  .scroll { overflow-x: auto; }
+  .flag { display: inline-block; border-radius: 8px; padding: 2px 8px; margin: 2px 4px 2px 0; font-size: 13px; font-weight: 700; }
+  .flag.warn { background: var(--warn-subtle); color: var(--warn); }
+  .flag.danger { background: var(--danger-subtle); color: var(--danger); }
+  .flag.ok { background: var(--brand-subtle); color: var(--brand-strong); }
+  .empty { color: var(--muted); }
+  .rate { display: inline-flex; gap: 6px; align-items: center; font-size: 14px; }
+  .rate input { width: 80px; font: inherit; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; }
+  footer { color: var(--muted); font-size: 12px; text-align: center; padding: 16px; }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --canvas: #101418; --surface: #1b2127; --line: #2c343c;
+      --ink: #f2f4f6; --body: #d6dbe0; --muted: #9aa4ae;
+      --brand: #2fbf86; --brand-strong: #58d6a2; --brand-subtle: #12352a;
+      --warn: #ffc56b; --warn-subtle: #3a2b10; --danger: #ff8a80; --danger-subtle: #3d1a18;
+      --boogi-subtle: #2e2a12;
+    }
+    button { color: #101418; }
+    button.quiet { color: var(--ink); }
+    .tip { background: #f2f4f6; color: #101418; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>부기야, 부탁해! 리빙랩 운영 화면</h1>
+    <p>참여자가 앱의 가족 화면에서 보낸 리포트(JSON)를 모아 봐요. 파일은 이 브라우저 안에서만 읽고 어디에도 올리지 않아요.</p>
+  </div>
+  <div class="controls">
+    <label class="file">리포트 파일 열기<input id="files" type="file" accept=".json,application/json" multiple></label>
+    <button class="quiet" id="sample" type="button">예시 데이터 보기</button>
+    <button class="quiet" id="clear" type="button">비우기</button>
+  </div>
+</header>
+<main>
+  <div class="drop" id="drop">리포트 파일을 여기로 끌어다 놓아도 돼요. 같은 참여자의 리포트가 여러 개면 가장 최근 것만 써요.</div>
+
+  <section class="tiles" aria-label="요약">
+    <div class="tile"><div class="label">참여자</div><div class="value" id="kPeople">0</div><div class="sub" id="kLatest">리포트 없음</div></div>
+    <div class="tile"><div class="label">평균 복약률 (28일)</div><div class="value" id="kAdherence">-</div><div class="sub">먹음 ÷ (먹음 + 놓침 + 기억 안 남)</div></div>
+    <div class="tile"><div class="label">확인이 필요한 참여자</div><div class="value" id="kAlerts">0</div><div class="sub">기억 안 남 · 증상 · 주의 조합 · 약 떨어짐</div></div>
+    <div class="tile"><div class="label">동백전 신청</div><div class="value" id="kExchange">0원</div><div class="sub" id="kExchangeSub">코인 0개</div></div>
+  </section>
+
+  <section class="card">
+    <h2>날짜별 평균 복약률</h2>
+    <p class="note">그날 기록이 있는 참여자만 평균에 넣어요. 막대에 마우스를 올리면 값이 보여요.</p>
+    <div class="chart" id="chart"><p class="empty">리포트를 열면 그래프가 나와요.</p></div>
+  </section>
+
+  <section class="card">
+    <h2>참여자별 현황</h2>
+    <p class="note">확인이 필요한 참여자가 위에 와요. 이름·전화번호는 리포트에 없고 참여 코드로만 구분해요.</p>
+    <div class="scroll">
+      <table>
+        <thead><tr>
+          <th>참여 코드</th><th>리포트 날짜</th><th>복약률</th><th>기억 안 남</th>
+          <th>확인할 일</th><th>복용 중인 약</th><th>부기</th>
+        </tr></thead>
+        <tbody id="people"><tr><td colspan="7" class="empty">리포트가 없어요.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>동백전 신청</h2>
+    <p class="note">앱은 신청만 기록해요. 운영팀이 확인한 뒤 동백전으로 지급하고, 지급 내역은 따로 관리해 주세요.</p>
+    <div class="controls" style="margin-bottom:12px">
+      <span class="rate">코인 1개 = <input id="rate" type="number" min="0" step="1" value="10"> 원</span>
+      <button class="quiet" id="csv" type="button">지급용 CSV 내려받기</button>
+    </div>
+    <div class="scroll">
+      <table>
+        <thead><tr><th>참여 코드</th><th>신청 시각</th><th>코인</th><th>금액</th></tr></thead>
+        <tbody id="exchanges"><tr><td colspan="4" class="empty">신청이 없어요.</td></tr></tbody>
+      </table>
+    </div>
+  </section>
+</main>
+<footer>BOOGI ©2021. Busan Metropolitan City All Rights Reserved. · 부기 캐릭터는 공공누리 제4유형 조건으로 사용해요.</footer>
+
+<script>
+const reports = new Map();
+const $ = (id) => document.getElementById(id);
+const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const won = (n) => `${Math.round(n).toLocaleString('ko-KR')}원`;
+const day = (iso) => { const d = new Date(iso); return isNaN(d) ? '-' : `${d.getMonth() + 1}월 ${d.getDate()}일`; };
+const stamp = (iso) => { const d = new Date(iso); return isNaN(d) ? '-' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+
+function valid(report) {
+  return report && report.format === 'boogi-report-v1' && typeof report.participant === 'string' && Array.isArray(report.daily);
+}
+
+function add(report) {
+  if (!valid(report)) return false;
+  const old = reports.get(report.participant);
+  if (!old || new Date(report.createdAt) > new Date(old.createdAt)) reports.set(report.participant, report);
+  return true;
+}
+
+async function readFiles(list) {
+  let bad = 0;
+  for (const file of list) {
+    try { if (!add(JSON.parse(await file.text()))) bad++; } catch { bad++; }
+  }
+  render();
+  if (bad) alert(`${bad}개 파일은 부기 리포트 형식이 아니어서 건너뛰었어요.`);
+}
+
+function flags(report) {
+  const out = [];
+  const recent = report.daily.slice(-7);
+  const unsure = recent.reduce((s, d) => s + (d.unsure || 0), 0);
+  if (unsure) out.push(['warn', `최근 7일 기억 안 남 ${unsure}번`]);
+  const symptom = [...recent].reverse().find((d) => d.symptoms && d.symptoms.length);
+  if (symptom) out.push(['warn', `${day(symptom.day)} 증상: ${symptom.symptoms.join(', ')}`]);
+  for (const c of report.cautions || []) out.push([c.serious ? 'danger' : 'warn', `${c.names.join(' + ')}: ${c.title}`]);
+  for (const m of report.medicines || []) {
+    if (m.daysLeft != null && m.daysLeft <= 3) out.push(['warn', m.daysLeft < 0 ? `${m.name} 약 떨어짐` : `${m.name} ${m.daysLeft}일 뒤 떨어짐`]);
+  }
+  const last = report.daily[report.daily.length - 1];
+  if (last && last.systolic >= 160) out.push(['danger', `혈압 ${last.systolic}/${last.diastolic}`]);
+  return out;
+}
+
+function renderChart(list) {
+  const byDay = new Map();
+  for (const r of list) for (const d of r.daily) {
+    if (!d.settled) continue;
+    const row = byDay.get(d.day) || { taken: 0, settled: 0, people: 0 };
+    row.taken += d.taken; row.settled += d.settled; row.people += 1;
+    byDay.set(d.day, row);
+  }
+  const days = [...byDay.keys()].sort().slice(-28);
+  const box = $('chart');
+  if (!days.length) { box.innerHTML = '<p class="empty">복약 기록이 있는 날이 없어요.</p>'; return; }
+  const W = 960, H = 240, L = 36, B = 28, T = 12;
+  const step = (W - L) / days.length, bw = Math.max(4, step - 2);
+  const y = (p) => T + (H - T - B) * (1 - p / 100);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="날짜별 평균 복약률 막대 그래프">`;
+  for (const p of [0, 50, 100]) svg += `<line class="grid" x1="${L}" x2="${W}" y1="${y(p)}" y2="${y(p)}"/><text class="axis" x="${L - 6}" y="${y(p) + 4}" text-anchor="end">${p}%</text>`;
+  days.forEach((key, i) => {
+    const row = byDay.get(key), pct = Math.round(row.taken * 100 / row.settled);
+    const x = L + i * step + (step - bw) / 2, top = y(pct), base = y(0), r = Math.min(4, bw / 2, base - top);
+    const path = pct === 0 ? '' : `M${x},${base} V${top + r} Q${x},${top} ${x + r},${top} H${x + bw - r} Q${x + bw},${top} ${x + bw},${top + r} V${base} Z`;
+    svg += `<g data-tip="${day(key)} · ${pct}% (${row.people}명)">`
+      + `<rect class="hit" x="${L + i * step}" y="${T}" width="${step}" height="${H - T - B}"/>`
+      + (path ? `<path class="bar" d="${path}"/>` : '') + '</g>';
+    if (i % Math.ceil(days.length / 7) === 0 || i === days.length - 1) svg += `<text class="axis" x="${x + bw / 2}" y="${H - 8}" text-anchor="middle">${day(key)}</text>`;
+  });
+  svg += '</svg><div class="tip" id="tip"></div>';
+  box.innerHTML = svg;
+  const tip = $('tip');
+  box.querySelectorAll('g[data-tip]').forEach((g) => {
+    g.addEventListener('mouseenter', () => {
+      const area = box.getBoundingClientRect();
+      const mark = (g.querySelector('.bar') || g.querySelector('.hit')).getBoundingClientRect();
+      tip.textContent = g.dataset.tip; tip.style.display = 'block';
+      tip.style.left = `${mark.left + mark.width / 2 - area.left}px`;
+      tip.style.top = `${(g.querySelector('.bar') ? mark.top : mark.bottom) - area.top}px`;
+    });
+    g.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+  });
+}
+
+function render() {
+  const list = [...reports.values()];
+  const rate = Number($('rate').value) || 0;
+  $('kPeople').textContent = list.length;
+  const latest = list.map((r) => r.createdAt).sort().pop();
+  $('kLatest').textContent = latest ? `가장 최근 ${day(latest)}` : '리포트 없음';
+  const rated = list.filter((r) => r.adherence != null);
+  $('kAdherence').textContent = rated.length ? `${Math.round(rated.reduce((s, r) => s + r.adherence, 0) / rated.length)}%` : '-';
+  const rows = list.map((r) => ({ r, f: flags(r) })).sort((a, b) => b.f.length - a.f.length || a.r.participant.localeCompare(b.r.participant));
+  $('kAlerts').textContent = rows.filter((x) => x.f.length).length;
+  const requests = list.flatMap((r) => (r.exchanges || []).map((e) => ({ who: r.participant, ...e }))).sort((a, b) => a.at.localeCompare(b.at));
+  const coins = requests.reduce((s, e) => s + e.coins, 0);
+  $('kExchange').textContent = won(coins * rate);
+  $('kExchangeSub').textContent = `코인 ${coins.toLocaleString('ko-KR')}개 · ${requests.length}건`;
+
+  $('people').innerHTML = rows.length ? rows.map(({ r, f }) => {
+    const unsure = r.daily.reduce((s, d) => s + (d.unsure || 0), 0);
+    return `<tr><td><strong>${esc(r.participant)}</strong></td><td>${day(r.createdAt)}</td>`
+      + `<td class="num">${r.adherence == null ? '-' : r.adherence + '%'}</td><td class="num">${unsure}번</td>`
+      + `<td>${f.length ? f.map(([k, t]) => `<span class="flag ${k}">${k === 'danger' ? '⚠ ' : '! '}${esc(t)}</span>`).join('') : '<span class="flag ok">✓ 특이사항 없음</span>'}</td>`
+      + `<td>${(r.medicines || []).map((m) => `${esc(m.name)} <span class="empty">(${esc(m.times.join(', '))})</span>`).join('<br>') || '-'}</td>`
+      + `<td>Lv.${esc(r.boogi?.level ?? '-')} · 코인 ${esc(r.boogi?.coins ?? '-')}</td></tr>`;
+  }).join('') : '<tr><td colspan="7" class="empty">리포트가 없어요.</td></tr>';
+
+  $('exchanges').innerHTML = requests.length ? requests.map((e) =>
+    `<tr><td>${esc(e.who)}</td><td>${stamp(e.at)}</td><td class="num">${e.coins.toLocaleString('ko-KR')}</td><td class="num">${won(e.coins * rate)}</td></tr>`).join('')
+    : '<tr><td colspan="4" class="empty">신청이 없어요.</td></tr>';
+
+  if (list.length) renderChart(list); else $('chart').innerHTML = '<p class="empty">리포트를 열면 그래프가 나와요.</p>';
+  return requests;
+}
+
+function csv() {
+  const rate = Number($('rate').value) || 0;
+  const requests = render();
+  const lines = [['참여코드', '신청시각', '코인', '금액(원)', '지급완료'].join(',')];
+  for (const e of requests) lines.push([e.who, stamp(e.at), e.coins, Math.round(e.coins * rate), ''].join(','));
+  const blob = new Blob(['﻿' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob); a.download = `boogi-dongbaek-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+function sample() {
+  const base = new Date(); base.setHours(9, 0, 0, 0);
+  const names = ['BG-SAMPLE1', 'BG-SAMPLE2', 'BG-SAMPLE3'];
+  const meds = [
+    [{ name: '혈압약', times: ['오전 8:00'], daysLeft: 12 }, { name: '당뇨약', times: ['오전 8:00', '오후 6:30'], daysLeft: 2 }],
+    [{ name: '와파린정', times: ['오후 6:30'], daysLeft: 20 }, { name: '아스피린프로텍트정', times: ['오전 8:00'], daysLeft: 20 }],
+    [{ name: '관절약', times: ['오후 12:30'], daysLeft: null }],
+  ];
+  names.forEach((who, n) => {
+    let seed = n * 97 + 13;
+    const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+    const daily = [];
+    for (let i = 27; i >= 0; i--) {
+      const d = new Date(base); d.setDate(d.getDate() - i);
+      const total = meds[n].reduce((s, m) => s + m.times.length, 0);
+      const taken = Math.min(total, Math.round(total * (0.6 + rand() * 0.45)));
+      const unsure = i < 7 && n === 0 && i === 2 ? 1 : 0;
+      daily.push({ day: d.toISOString().slice(0, 10), taken, settled: total, total, unsure, water: Math.round(rand() * 7), walk: Math.round(rand() * 40), sleep: null,
+        systolic: n === 0 ? 128 + Math.round(rand() * 20) : null, diastolic: n === 0 ? 82 : null, glucose: null, weight: null,
+        symptoms: n === 2 && i === 1 ? ['어지러움'] : [] });
+    }
+    const settled = daily.reduce((s, d) => s + d.settled, 0), taken = daily.reduce((s, d) => s + d.taken, 0);
+    add({ format: 'boogi-report-v1', participant: who, createdAt: base.toISOString(), adherence: Math.round(taken * 100 / settled),
+      medicines: meds[n], cautions: n === 1 ? [{ title: '피가 잘 멈추지 않을 수 있어요', names: ['와파린정', '아스피린프로텍트정'], serious: true }] : [],
+      boogi: { level: 2 + n, coins: 40 + n * 15, outfits: 1 + n }, exchanges: n === 2 ? [] : [{ at: base.toISOString(), coins: 100 * (n + 1) }], daily });
+  });
+  render();
+}
+
+$('files').addEventListener('change', (e) => { readFiles(e.target.files); e.target.value = ''; });
+$('sample').addEventListener('click', sample);
+$('clear').addEventListener('click', () => { reports.clear(); render(); });
+$('rate').addEventListener('input', render);
+$('csv').addEventListener('click', csv);
+const drop = $('drop');
+['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
+['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
+drop.addEventListener('drop', (e) => readFiles(e.dataTransfer.files));
+</script>
+</body>
+</html>
