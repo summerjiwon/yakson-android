@@ -29,18 +29,22 @@ abstract final class YaksonColor {
   static const boogiText = Color(0xFF6B5600);
 }
 
+/// KoddiUD 온고딕: 한국장애인개발원이 고령자·저시력자도 읽기 쉽게 만든 서체.
+/// 한글과 숫자·영문 모두 이 서체로 쓰고, 없는 기호만 Inter로 채운다.
+const uiFont = 'KoddiUD OnGothic';
+const uiFontFallback = 'Inter';
+
 TextStyle type(
   double size, {
   FontWeight w = FontWeight.w500,
   Color c = YaksonColor.primary,
   double height = 1.25,
 }) => TextStyle(
-  fontFamily: 'Inter',
-  fontFamilyFallback: const ['Noto Sans KR'],
+  fontFamily: uiFont,
+  fontFamilyFallback: const [uiFontFallback],
   fontSize: size,
   fontWeight: w,
   color: c,
-  letterSpacing: size * -.02,
   height: height,
 );
 

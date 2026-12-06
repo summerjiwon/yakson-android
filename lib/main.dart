@@ -87,8 +87,8 @@ class YaksonApp extends StatelessWidget {
         surface: YaksonColor.surface,
       ),
       scaffoldBackgroundColor: YaksonColor.canvas,
-      fontFamily: 'Inter',
-      fontFamilyFallback: const ['Noto Sans KR'],
+      fontFamily: uiFont,
+      fontFamilyFallback: const [uiFontFallback],
       textTheme: TextTheme(
         bodyMedium: type(18),
         bodyLarge: type(20),

@@ -38,6 +38,10 @@ flutter:
     - family: Inter
       fonts:
         - asset: assets/fonts/Inter.ttf
-    - family: Noto Sans KR
+    - family: KoddiUD OnGothic
       fonts:
-        - asset: assets/fonts/NotoSansKR.ttf
+        - asset: assets/fonts/KoddiUDOnGothic-Regular.ttf
+        - asset: assets/fonts/KoddiUDOnGothic-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/KoddiUDOnGothic-ExtraBold.ttf
+          weight: 800

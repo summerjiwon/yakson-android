@@ -61,9 +61,13 @@ void main() {
     await (FontLoader(
       'Inter',
     )..addFont(rootBundle.load('assets/fonts/Inter.ttf'))).load();
-    await (FontLoader(
-      'Noto Sans KR',
-    )..addFont(rootBundle.load('assets/fonts/NotoSansKR.ttf'))).load();
+    await (FontLoader('KoddiUD OnGothic')
+          ..addFont(rootBundle.load('assets/fonts/KoddiUDOnGothic-Regular.ttf'))
+          ..addFont(rootBundle.load('assets/fonts/KoddiUDOnGothic-Bold.ttf'))
+          ..addFont(
+            rootBundle.load('assets/fonts/KoddiUDOnGothic-ExtraBold.ttf'),
+          ))
+        .load();
   });
   setUp(() {
     SharedPreferencesAsyncPlatform.instance =
