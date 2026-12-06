@@ -665,6 +665,36 @@ void main() {
     expect(find.text('어르신 화면'), findsOneWidget);
   });
 
+  testWidgets('a dressed 부기 reacts without taking its outfit off', (
+    tester,
+  ) async {
+    await YaksonPreferences().writeBoogi(
+      const BoogiState(owned: {'base', 'hanbok'}, outfit: 'hanbok'),
+    );
+    await open(tester);
+    Finder picture(String file) =>
+        find.image(AssetImage('assets/boogi/$file.png'));
+    expect(picture('outfit_9'), findsOneWidget);
+    final boogi = find.bySemanticsLabel(RegExp('^부기. 옆으로'));
+    final body = tester.getCenter(boogi);
+    for (var i = 0; i < 3; i++) {
+      await tester.tapAt(body);
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('히히히, 간지러워요!'), findsOneWidget);
+    expect(picture('outfit_9'), findsOneWidget);
+    for (final pose in ['cheer', 'proud', 'good', 'base']) {
+      expect(picture(pose), findsNothing, reason: pose);
+    }
+
+    await tester.tapAt(tester.getTopLeft(boogi).translate(80, 20));
+    await tester.pumpAndSettle();
+    expect(find.text('네…? 부르셨어요?'), findsOneWidget);
+    expect(picture('outfit_9'), findsOneWidget);
+    expect(picture('confused'), findsNothing);
+  });
+
   testWidgets('saying "부기야" on the home screen works without a touch', (
     tester,
   ) async {

@@ -250,6 +250,48 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     return outfit.id == 'base' ? 'base' : outfit.file;
   }
 
+  /// 부기 is wearing an outfit. The artwork may not be changed, and the
+  /// other poses show 부기 without it, so a dressed 부기 keeps its outfit
+  /// picture and shows feelings with motion, effects and words instead.
+  bool get _dressed => widget.boogi.outfit != 'base';
+
+  /// The picture on screen for the current pose.
+  String get _picture =>
+      _dressed ? outfitById(widget.boogi.outfit).file : _pose;
+
+  /// What a pose means, shown on a dressed 부기 without changing the picture.
+  void _mood(String pose) {
+    if (!_dressed || _reduce) return;
+    final head = _head.translate(36, -10);
+    switch (pose) {
+      case 'confused':
+        _burst('?', head);
+        unawaited(_play(_wobble));
+      case 'dizzy':
+        _burst('@', head, count: 3);
+      case 'love':
+        _burst('heart', head, count: 2);
+        unawaited(_play(_squash));
+      case 'good' || 'proud' || 'cheer' || 'hero':
+        _burst('spark', head, count: 2);
+        unawaited(_hop2(36, 520));
+      case 'tired':
+        _burst('Zzz', head);
+      case 'hello':
+        unawaited(_sway(2));
+    }
+  }
+
+  /// Leans left and right, the dressed 부기's wave and dance.
+  Future<void> _sway(int times) async {
+    for (var i = 0; i < times * 2; i++) {
+      if (!mounted) return;
+      setState(() => _tilt = i.isEven ? 7 : -7);
+      await _pause(240);
+    }
+    if (mounted) setState(() => _tilt = 0);
+  }
+
   /// The full-body pose that goes with the picture of a line.
   String _poseFor(String art) {
     final file = art.split('/').last.replaceAll('.png', '');
@@ -385,6 +427,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       _asleep = false;
       _pose = pose;
     });
+    _mood(pose);
     if (text != null) _say(text, aloud: aloud);
     _hold = Timer(Duration(milliseconds: hold), () {
       if (!mounted) return;
@@ -416,6 +459,11 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       return;
     }
     _busy = true;
+    if (_dressed) {
+      await _sway(2);
+      if (mounted) setState(() => _busy = false);
+      return;
+    }
     for (final pose in ['hello', _rest, 'hello', _rest, 'hello']) {
       if (!mounted) return;
       setState(() => _pose = pose);
@@ -433,8 +481,12 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     _busy = true;
     for (var i = 0; i < 4; i++) {
       if (!mounted) return;
-      setState(() => _pose = i.isEven ? 'cheer' : 'proud');
+      setState(() {
+        _pose = i.isEven ? 'cheer' : 'proud';
+        if (_dressed) _tilt = i.isEven ? 8 : -8;
+      });
       if (_reduce) break;
+      if (_dressed && i.isEven) _burst('spark', _head.translate(30, -10));
       await _hop2(40, 420);
     }
     _hold = Timer(const Duration(milliseconds: 600), () {
@@ -442,6 +494,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       setState(() {
         _busy = false;
         _pose = _rest;
+        if (_dressed) _tilt = 0;
       });
     });
   }
@@ -509,6 +562,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     _lastTouch = DateTime.now();
     if (!_asleep) return false;
     _asleep = false;
+    if (_dressed) _tilt = 0;
     _react('confused', '앗, 깜짝이야! 깜빡 졸았어요.', hold: 1600);
     unawaited(_play(_squash));
     return true;
@@ -635,6 +689,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       setState(() {
         _asleep = true;
         _pose = 'tired';
+        if (_dressed) _tilt = 6;
       });
       _say('하암… 잠깐 눈 좀 붙일게요. 저를 누르면 깨어나요.');
       return;
@@ -1056,7 +1111,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       _groundHeight = box.maxHeight;
       _figure = math.max(120, box.maxHeight * .9);
       final scale = _scale =
-          _poseScale[_pose] ?? (_pose.startsWith('outfit_') ? .85 : .82);
+          _poseScale[_picture] ?? (_picture.startsWith('outfit_') ? .85 : .82);
       return Stack(
         clipBehavior: Clip.none,
         children: [
@@ -1200,9 +1255,13 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     _ => Text(
       kind,
       style: type(
-        26,
+        kind.length == 1 ? 34 : 26,
         w: FontWeight.w800,
-        c: kind == '콩!' ? const Color(0xFFE53950) : const Color(0xFF5B6BD6),
+        c: switch (kind) {
+          '콩!' || '?' => const Color(0xFFE53950),
+          '@' => const Color(0xFF8A5BD6),
+          _ => const Color(0xFF5B6BD6),
+        },
       ),
     ),
   };
@@ -1278,7 +1337,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
               ..rotateZ(wobble)
               ..scaleByDouble(sx, sy, 1.0, 1.0),
             child: Image.asset(
-              _asset(_pose),
+              _asset(_picture),
               height: height,
               fit: BoxFit.contain,
               gaplessPlayback: true,
