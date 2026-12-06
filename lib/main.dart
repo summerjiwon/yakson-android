@@ -26,6 +26,7 @@ import 'ranking.dart';
 import 'reminders.dart';
 import 'report.dart';
 import 'senior.dart';
+import 'stage.dart';
 import 'tokens.dart';
 import 'voice.dart';
 
@@ -174,6 +175,8 @@ class _HomeState extends State<_Home> {
   bool _dialogOpen = false;
   int _tab = 0;
   FlutterTts? _tts;
+  final _homeScroll = ScrollController();
+  double _stageHeight = 600;
 
   /// Dose keys whose time already arrived, so 부기 calls only once per dose.
   final _seen = <String>{};
@@ -363,6 +366,7 @@ class _HomeState extends State<_Home> {
   void dispose() {
     _clock.cancel();
     _lifecycle.dispose();
+    _homeScroll.dispose();
     unawaited(_tts?.stop());
     super.dispose();
   }
@@ -581,6 +585,103 @@ class _HomeState extends State<_Home> {
       next.level > before
           ? BoogiLine(BoogiArt.hero.asset, '두두등장! 부기가 레벨 ${next.level}이 됐어요!')
           : line,
+    );
+  }
+
+  /// Saves care given on 부기's stage. The stage itself shows how 부기
+  /// feels, so only a level-up is announced here.
+  Future<void> _care(BoogiState next) async {
+    final before = _boogi.level;
+    if (!await _saveBoogi(next) || !mounted) return;
+    if (next.level > before) {
+      _say(BoogiLine(BoogiArt.hero.asset, '두두등장! 부기가 레벨 ${next.level}이 됐어요!'));
+    }
+  }
+
+  void _showToday() {
+    if (!_homeScroll.hasClients) return;
+    final to = min(_stageHeight - 8, _homeScroll.position.maxScrollExtent);
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _homeScroll.jumpTo(to);
+    } else {
+      unawaited(
+        _homeScroll.animateTo(
+          to,
+          duration: const Duration(milliseconds: 450),
+          curve: Curves.easeOutCubic,
+        ),
+      );
+    }
+  }
+
+  void _openTab(int index) => setState(() {
+    _tab = index;
+    _event = null;
+  });
+
+  Widget _home(
+    DateTime now,
+    List<Dose> today,
+    List<Dose> upcoming,
+    BoogiLine line,
+    Guardian? guardian,
+  ) {
+    final next = upcoming.firstOrNull;
+    final due = next == null
+        ? const <Dose>[]
+        : upcoming
+              .where((dose) => dose.due == next.due && dose.canRecord(now))
+              .toList();
+    final nextLabel = next == null
+        ? null
+        : calendarDay(next.due) == calendarDay(now)
+        ? '다음 약 ${clockText(next.due)}'
+        : '다음 약 내일 ${clockText(next.due)}';
+    return LayoutBuilder(
+      builder: (context, box) {
+        _stageHeight = max(box.maxHeight, 520);
+        return SeniorHome(
+          now: now,
+          name: _displayName,
+          today: today,
+          upcoming: upcoming,
+          hasMedicine: _book.medicines.isNotEmpty,
+          guardianLabel: guardian == null
+              ? '보호자 번호 등록'
+              : '${guardian.label}에게 전화',
+          onAdd: _editMedicine,
+          onGuardian: _guardianAction,
+          onEmergency: () => _call(_emergencyNumber),
+          onRecord: _record,
+          boogi: _boogi,
+          line: line,
+          refills: [
+            for (final medicine in _book.medicines)
+              if (medicine.daysLeft(now) case final int days when days <= 3)
+                (medicine.name, days),
+          ],
+          controller: _homeScroll,
+          stage: BoogiStage(
+            height: _stageHeight,
+            now: now,
+            boogi: _boogi,
+            line: line,
+            next: nextLabel,
+            onRecord: due.isEmpty ? null : () => _record(due),
+            onVoice: _voice,
+            onToday: _showToday,
+            onTab: _openTab,
+            onFamily: () => setState(() => _family = true),
+            onPet: () => unawaited(_care(_boogi.pet(now))),
+            onFeed: () {
+              if (!_boogi.canFeed(now)) return false;
+              unawaited(_care(_boogi.feed(now)));
+              return true;
+            },
+            speak: (text) => unawaited(_speak(text)),
+          ),
+        );
+      },
     );
   }
 
@@ -1962,58 +2063,61 @@ class _HomeState extends State<_Home> {
     final homeLine = _homeLine(now, today, upcoming);
     final roomLine = _roomLine(now);
 
+    final stage = !_family && _tab == 0;
     return Scaffold(
       body: SafeArea(
+        top: !stage,
         child: Column(
           children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Wrap(
-                spacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                alignment: WrapAlignment.spaceBetween,
-                children: [
-                  Text(
-                    '부기야, 부탁해! 체험판',
-                    style: type(15, c: YaksonColor.secondary),
-                  ),
-                  if (!_family)
-                    TextButton.icon(
+            if (!stage)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Wrap(
+                  spacing: 8,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      '부기야, 부탁해! 체험판',
+                      style: type(15, c: YaksonColor.secondary),
+                    ),
+                    if (!_family)
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(56, 56),
+                          backgroundColor: YaksonColor.boogiSubtle,
+                        ),
+                        onPressed: _voice,
+                        icon: const Icon(
+                          Icons.mic_rounded,
+                          color: YaksonColor.boogiText,
+                        ),
+                        label: Text(
+                          '부기야',
+                          style: type(
+                            17,
+                            w: FontWeight.w800,
+                            c: YaksonColor.boogiText,
+                          ),
+                        ),
+                      ),
+                    TextButton(
                       style: TextButton.styleFrom(
                         minimumSize: const Size(56, 56),
-                        backgroundColor: YaksonColor.boogiSubtle,
                       ),
-                      onPressed: _voice,
-                      icon: const Icon(
-                        Icons.mic_rounded,
-                        color: YaksonColor.boogiText,
-                      ),
-                      label: Text(
-                        '부기야',
+                      onPressed: () => setState(() => _family = !_family),
+                      child: Text(
+                        _family ? '어르신 화면' : '가족 화면',
                         style: type(
                           17,
-                          w: FontWeight.w800,
-                          c: YaksonColor.boogiText,
+                          w: FontWeight.w700,
+                          c: YaksonColor.brandStrong,
                         ),
                       ),
                     ),
-                  TextButton(
-                    style: TextButton.styleFrom(
-                      minimumSize: const Size(56, 56),
-                    ),
-                    onPressed: () => setState(() => _family = !_family),
-                    child: Text(
-                      _family ? '어르신 화면' : '가족 화면',
-                      style: type(
-                        17,
-                        w: FontWeight.w700,
-                        c: YaksonColor.brandStrong,
-                      ),
-                    ),
-                  ),
-                ],
+                  ],
+                ),
               ),
-            ),
             Expanded(
               child: _family
                   ? FamilyPage(
@@ -2026,31 +2130,7 @@ class _HomeState extends State<_Home> {
                       onReport: _sendReport,
                     )
                   : switch (_tab) {
-                      0 => SeniorHome(
-                        now: now,
-                        name: _displayName,
-                        today: today,
-                        upcoming: upcoming,
-                        hasMedicine: _book.medicines.isNotEmpty,
-                        guardianLabel: guardian == null
-                            ? '보호자 번호 등록'
-                            : '${guardian.label}에게 전화',
-                        onAdd: _editMedicine,
-                        onGuardian: _guardianAction,
-                        onEmergency: () => _call(_emergencyNumber),
-                        onRecord: _record,
-                        boogi: _boogi,
-                        line: homeLine,
-                        onVoice: _boogi.voice
-                            ? () => _speak(homeLine.text)
-                            : null,
-                        refills: [
-                          for (final medicine in _book.medicines)
-                            if (medicine.daysLeft(now) case final int days
-                                when days <= 3)
-                              (medicine.name, days),
-                        ],
-                      ),
+                      0 => _home(now, today, upcoming, homeLine, guardian),
                       1 => BoogiRoom(
                         now: now,
                         state: _boogi,
@@ -2117,7 +2197,7 @@ class _HomeState extends State<_Home> {
           ],
         ),
       ),
-      bottomNavigationBar: _family ? null : _navigation(),
+      bottomNavigationBar: _family || stage ? null : _navigation(),
     );
   }
 
@@ -2160,10 +2240,7 @@ class _HomeState extends State<_Home> {
           minimumSize: const Size(56, 72),
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
         ),
-        onPressed: () => setState(() {
-          _tab = index;
-          _event = null;
-        }),
+        onPressed: () => _openTab(index),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

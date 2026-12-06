@@ -1,0 +1,1414 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' show lerpDouble;
+
+import 'package:flutter/material.dart';
+
+import 'boogi.dart';
+import 'boogi_ui.dart';
+import 'tokens.dart';
+
+/// A place 부기 can stand in: a background cut, unchanged, from 부산시's
+/// 「부기 구군 응용동작」.
+class StageScene {
+  const StageScene(this.file, this.name);
+
+  final String file;
+  final String name;
+
+  String get asset => 'assets/scenes/$file.webp';
+}
+
+const stageScenes = [
+  StageScene('nampo', '남포동 골목'),
+  StageScene('jeonpo', '전포 카페거리'),
+  StageScene('songdo', '송도 바다'),
+];
+
+/// Whole-picture poses and how tall each draws, so 부기 keeps one size while
+/// the pictures switch. The pictures themselves are never changed.
+const _poseScale = {
+  'base': .82,
+  'hello': .96,
+  'love': .98,
+  'good': .96,
+  'proud': .94,
+  'confused': .96,
+  'cheer': .86,
+  'dizzy': .74,
+  'tired': .64,
+  'hero': .88,
+  'teacher': .9,
+};
+
+/// Things 부기 says on its own when nothing else is going on.
+const _idleLines = [
+  '오늘 날씨가 참 좋네요. 산책 10분 어떠세요?',
+  '물 한 잔 드셨어요? 저도 한 모금!',
+  '저를 옆으로 살살 쓰다듬어 주세요.',
+  '제 배를 세 번 톡톡 누르면 춤을 춰요.',
+  '바닥을 누르면 그쪽으로 걸어가요.',
+  '"부기야"를 누르고 말씀해 보세요.',
+];
+
+/// The home screen: 부기 stands in a 부산 street, talks in a speech bubble
+/// and reacts to touch. Small buttons sit at the bottom.
+class BoogiStage extends StatefulWidget {
+  const BoogiStage({
+    super.key,
+    required this.height,
+    required this.now,
+    required this.boogi,
+    required this.line,
+    required this.onVoice,
+    required this.onToday,
+    required this.onTab,
+    required this.onFamily,
+    required this.onPet,
+    required this.onFeed,
+    this.next,
+    this.onRecord,
+    this.speak,
+  });
+
+  final double height;
+  final DateTime now;
+  final BoogiState boogi;
+
+  /// What 부기 has to tell: due doses, praise, the next dose.
+  final BoogiLine line;
+
+  /// The next dose, such as "다음 약 8:30".
+  final String? next;
+
+  /// Records the doses that are due now, or null when none are.
+  final VoidCallback? onRecord;
+  final VoidCallback onVoice;
+  final VoidCallback onToday;
+  final ValueChanged<int> onTab;
+  final VoidCallback onFamily;
+  final VoidCallback onPet;
+
+  /// Feeds 부기; false when it cannot eat now.
+  final bool Function() onFeed;
+  final ValueChanged<String>? speak;
+
+  @override
+  State<BoogiStage> createState() => _BoogiStageState();
+}
+
+class _Fx {
+  _Fx(this.kind, this.at, this.dx, this.motion);
+
+  final String kind;
+  final Offset at;
+  final double dx;
+  final AnimationController motion;
+}
+
+class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
+  final _random = math.Random();
+  late final _breathe = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1600),
+  );
+  late final _talk = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+  );
+  late final _hop = AnimationController(vsync: this);
+  late final _squash = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 500),
+  );
+  late final _wobble = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 700),
+  );
+  late final _walk = AnimationController(vsync: this);
+  late final _sky = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 60),
+  );
+  late final _gull = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 9),
+  );
+
+  double _hopHeight = 0;
+  double _walkFrom = 0;
+  double _walkTo = 0;
+  double _tilt = 0;
+  double _gullTop = .15;
+  double _width = 300;
+  double _figure = 300;
+  double _groundHeight = 300;
+  double _scale = .82;
+
+  late String _pose = _rest;
+  late String _text = widget.line.text;
+  late int _shown = _text.length;
+  bool _busy = false;
+  bool _asleep = false;
+  bool _started = false;
+  int _scene = 0;
+  int _idle = 0;
+  final _pokes = <DateTime>[];
+  double _rub = 0;
+  bool _petted = false;
+  final _taps = <DateTime>[];
+  final _fx = <_Fx>[];
+  DateTime _lastTouch = DateTime.now();
+  DateTime _lastTalk = DateTime.now();
+
+  Timer? _typing;
+  Timer? _hold;
+  Timer? _back;
+  Timer? _life;
+  Timer? _gulls;
+
+  bool get _reduce => MediaQuery.disableAnimationsOf(context);
+  bool get _night => widget.now.hour >= 21 || widget.now.hour < 6;
+  double get _x => lerpDouble(_walkFrom, _walkTo, _walk.value)!;
+
+  String get _rest {
+    if (_night || _asleep) return 'tired';
+    final outfit = outfitById(widget.boogi.outfit);
+    return outfit.id == 'base' ? 'base' : outfit.file;
+  }
+
+  /// The full-body pose that goes with the picture of a line.
+  String _poseFor(String art) {
+    final file = art.split('/').last.replaceAll('.png', '');
+    if (_poseScale.containsKey(file) && file != 'base') return file;
+    return switch (file) {
+      'face_sleep' => 'tired',
+      'face_sad' || 'face_surprised' || 'face_angry' => 'confused',
+      'face_wink' || 'face_pleased' => 'good',
+      'face_eating' => 'proud',
+      _ => _rest,
+    };
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _pose = _poseFor(widget.line.art);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    for (final pose in [..._poseScale.keys, _rest]) {
+      unawaited(precacheImage(AssetImage(_asset(pose)), context));
+    }
+    if (_reduce) {
+      _stopLife();
+    } else if (!_started) {
+      _startLife();
+    }
+  }
+
+  void _startLife() {
+    _started = true;
+    unawaited(_breathe.repeat(reverse: true));
+    unawaited(_sky.repeat());
+    _life = Timer.periodic(const Duration(milliseconds: 2500), (_) => _live());
+    _gulls = Timer.periodic(const Duration(seconds: 7), (_) => _flyGull());
+    _say(_text);
+    Timer(const Duration(milliseconds: 900), () {
+      if (mounted && !_reduce) unawaited(_wave());
+    });
+  }
+
+  void _stopLife() {
+    _started = false;
+    _life?.cancel();
+    _gulls?.cancel();
+    _typing?.cancel();
+    for (final motion in [_breathe, _talk, _sky, _gull]) {
+      motion.stop();
+    }
+    _shown = _text.length;
+  }
+
+  @override
+  void didUpdateWidget(BoogiStage old) {
+    super.didUpdateWidget(old);
+    if (old.line.text != widget.line.text) {
+      _hold?.cancel();
+      _busy = false;
+      _asleep = false;
+      _pose = _poseFor(widget.line.art);
+      _say(widget.line.text);
+      if (widget.onRecord != null || _pose == 'hero' || _pose == 'love') {
+        unawaited(_hop2(60, 600));
+      }
+    } else if (old.boogi.outfit != widget.boogi.outfit && !_busy) {
+      _pose = _rest;
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final timer in [_typing, _hold, _back, _life, _gulls]) {
+      timer?.cancel();
+    }
+    for (final fx in _fx) {
+      fx.motion.dispose();
+    }
+    for (final motion in [
+      _breathe,
+      _talk,
+      _hop,
+      _squash,
+      _wobble,
+      _walk,
+      _sky,
+      _gull,
+    ]) {
+      motion.dispose();
+    }
+    super.dispose();
+  }
+
+  String _asset(String pose) => 'assets/boogi/$pose.png';
+
+  /// Shows [text] in the bubble a letter at a time, bobbing while talking.
+  void _say(String text, {bool aloud = false}) {
+    _typing?.cancel();
+    _back?.cancel();
+    _lastTalk = DateTime.now();
+    setState(() {
+      _text = text;
+      _shown = _reduce ? text.length : 0;
+    });
+    if (aloud) widget.speak?.call(text);
+    if (!_reduce) {
+      unawaited(_talk.repeat(reverse: true));
+      _typing = Timer.periodic(const Duration(milliseconds: 55), (timer) {
+        if (!mounted) return timer.cancel();
+        setState(() => _shown++);
+        if (_shown >= _text.length) {
+          timer.cancel();
+          unawaited(
+            _talk.animateTo(0, duration: const Duration(milliseconds: 120)),
+          );
+        }
+      });
+    }
+    if (text != widget.line.text) {
+      // 부기 comes back to what matters, such as a dose that is due.
+      _back = Timer(const Duration(seconds: 9), () {
+        if (mounted) _say(widget.line.text);
+      });
+    }
+  }
+
+  void _react(String pose, String? text, {int hold = 1800, bool aloud = true}) {
+    _hold?.cancel();
+    setState(() {
+      _busy = true;
+      _asleep = false;
+      _pose = pose;
+    });
+    if (text != null) _say(text, aloud: aloud);
+    _hold = Timer(Duration(milliseconds: hold), () {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _pose = _rest;
+      });
+    });
+  }
+
+  Future<void> _play(AnimationController motion, {int? ms}) async {
+    if (_reduce) return;
+    if (ms != null) motion.duration = Duration(milliseconds: ms);
+    await motion.forward(from: 0);
+  }
+
+  Future<void> _hop2(double height, int ms) {
+    _hopHeight = height;
+    return _play(_hop, ms: ms);
+  }
+
+  Future<void> _pause(int ms) =>
+      Future<void>.delayed(Duration(milliseconds: ms));
+
+  /// Waves by switching between two whole pictures.
+  Future<void> _wave() async {
+    if (_reduce) {
+      _react('hello', null, hold: 1200);
+      return;
+    }
+    _busy = true;
+    for (final pose in ['hello', _rest, 'hello', _rest, 'hello']) {
+      if (!mounted) return;
+      setState(() => _pose = pose);
+      await _pause(260);
+    }
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _pose = _rest;
+    });
+  }
+
+  Future<void> _dance() async {
+    _hold?.cancel();
+    _busy = true;
+    for (var i = 0; i < 4; i++) {
+      if (!mounted) return;
+      setState(() => _pose = i.isEven ? 'cheer' : 'proud');
+      if (_reduce) break;
+      await _hop2(40, 420);
+    }
+    _hold = Timer(const Duration(milliseconds: 600), () {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _pose = _rest;
+      });
+    });
+  }
+
+  Future<void> _walkToward(double to) async {
+    final limit = _width * .26;
+    final target = to.clamp(-limit, limit);
+    final from = _x;
+    final distance = (target - from).abs();
+    if (distance < 20) return;
+    if (_reduce) {
+      setState(() => _walkFrom = _walkTo = target);
+      return;
+    }
+    _busy = true;
+    final seconds = math.max(.8, distance / 90);
+    setState(() {
+      _walkFrom = from;
+      _walkTo = target;
+      _tilt = target > from ? 4 : -4;
+    });
+    _walk.duration = Duration(milliseconds: (seconds * 1000).round());
+    final walking = _walk.forward(from: 0);
+    final steps = (seconds / .38).round();
+    for (var i = 0; i < steps && mounted; i++) {
+      await _hop2(14, 380);
+    }
+    await walking;
+    if (!mounted) return;
+    setState(() {
+      _tilt = 0;
+      _busy = false;
+    });
+  }
+
+  void _burst(String kind, Offset at, {int count = 1}) {
+    if (_reduce) return;
+    for (var i = 0; i < count; i++) {
+      final motion = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 1100),
+      );
+      final fx = _Fx(kind, at, (_random.nextDouble() - .5) * 80, motion);
+      setState(() => _fx.add(fx));
+      Timer(Duration(milliseconds: i * 90), () {
+        if (!mounted) return;
+        motion.forward().whenComplete(() {
+          if (!mounted) return;
+          setState(() => _fx.remove(fx));
+          motion.dispose();
+        });
+      });
+    }
+  }
+
+  /// Where the top of 부기's picture is, in the ground area.
+  double get _figureTop => _groundHeight * .97 - 18 - _figure * _scale;
+
+  Offset get _head => Offset(_width / 2 + _x, _figureTop + _figure * .1);
+
+  Offset _on(Offset local) => Offset(_width / 2 + _x, _figureTop + local.dy);
+
+  /// Wakes a dozing 부기. Returns true when the touch only woke it.
+  bool _touched() {
+    _lastTouch = DateTime.now();
+    if (!_asleep) return false;
+    _asleep = false;
+    _react('confused', '앗, 깜짝이야! 깜빡 졸았어요.', hold: 1600);
+    unawaited(_play(_squash));
+    return true;
+  }
+
+  void _onTap(TapUpDetails details, Offset at) {
+    if (_touched()) return;
+    final y = details.localPosition.dy / _figure;
+    final zone = y < .36
+        ? 'head'
+        : y > .84
+        ? 'feet'
+        : 'body';
+    final now = DateTime.now();
+    _taps
+      ..removeWhere((tap) => now.difference(tap).inMilliseconds > 900)
+      ..add(now);
+    if (_night) {
+      _react('tired', '쿨… 졸려요. 내일 또 놀아요.', hold: 1600);
+      _burst('Zzz', at);
+      return;
+    }
+    _pokes
+      ..removeWhere((poke) => now.difference(poke).inSeconds >= 5)
+      ..add(now);
+    if (_pokes.length >= 8) {
+      _pokes.clear();
+      _react('dizzy', '아이고 어지러워요… 살살 해 주세요.', hold: 2600);
+      unawaited(_play(_wobble, ms: 1200));
+      return;
+    }
+    if (_taps.length >= 3 && zone == 'body') {
+      _taps.clear();
+      _say('히히히, 간지러워요!', aloud: true);
+      _burst('spark', at, count: 4);
+      unawaited(_dance());
+      return;
+    }
+    switch (zone) {
+      case 'head':
+        _react('confused', '네…? 부르셨어요?', hold: 1500);
+        _burst('콩!', at.translate(0, -10));
+        unawaited(_play(_squash));
+      case 'feet':
+        _say('깡충! 오늘도 반가워요.', aloud: true);
+        unawaited(_hop2(70, 650));
+        unawaited(_wave());
+      default:
+        _react('good', '배를 누르시니 웃음이 나요!', hold: 1500);
+        unawaited(_play(_squash));
+    }
+  }
+
+  void _onHug(Offset at) {
+    if (_touched()) return;
+    _react('love', '꼭 안아 주셨네요. 따뜻해요!', hold: 2400);
+    _burst('heart', at.translate(0, -40), count: 6);
+    unawaited(_play(_squash, ms: 700));
+  }
+
+  void _onRub(DragUpdateDetails details, Offset at) {
+    _rub += details.delta.dx.abs();
+    final tilt = details.delta.dx > 0 ? 5.0 : -5.0;
+    if (tilt != _tilt) setState(() => _tilt = tilt);
+    if (_rub < 200) return;
+    _rub = 0;
+    _burst('heart', at);
+    if (_pose != 'love') {
+      _react('love', '아이 좋아라. 더 쓰다듬어 주세요!', hold: 2000);
+      if (!_petted) {
+        _petted = true;
+        widget.onPet();
+      }
+    }
+  }
+
+  void _onGround(TapUpDetails details) {
+    if (_touched() || _busy) return;
+    unawaited(
+      _walkToward(details.localPosition.dx - _width / 2).then((_) {
+        if (mounted && _random.nextBool()) _say('여기요? 좋아요!');
+      }),
+    );
+  }
+
+  Future<void> _feed() async {
+    _touched();
+    if (!widget.onFeed()) {
+      _react(
+        'confused',
+        widget.boogi.coins < BoogiState.mealPrice
+            ? '코인이 모자라요. 약을 챙겨 드시면 코인이 생겨요.'
+            : '오늘은 배불러요! 내일 또 주세요.',
+        hold: 2200,
+      );
+      return;
+    }
+    await _walkToward(-_width);
+    if (!mounted) return;
+    _react('proud', '냠냠, 맛있어요! 식사 꼭 챙기세요.', hold: 2400);
+    _burst('냠', _head.translate(0, 40), count: 3);
+    for (var i = 0; i < 3; i++) {
+      await _play(_squash, ms: 360);
+    }
+  }
+
+  void _changeScene() {
+    _touched();
+    setState(() => _scene = (_scene + 1) % stageScenes.length);
+    _say('${stageScenes[_scene].name}에 놀러 왔어요!');
+    unawaited(_hop2(50, 600));
+  }
+
+  void _flyGull() {
+    if (!mounted || _night || _gull.isAnimating) return;
+    _gullTop = .06 + _random.nextDouble() * .14;
+    unawaited(_gull.forward(from: 0));
+  }
+
+  void _live() {
+    if (!mounted || _busy) return;
+    final quiet = DateTime.now().difference(_lastTouch);
+    if (_night || _asleep) {
+      if (_random.nextBool()) _burst('Zzz', _head.translate(30, 0));
+      return;
+    }
+    if (quiet > const Duration(seconds: 45) && widget.onRecord == null) {
+      setState(() {
+        _asleep = true;
+        _pose = 'tired';
+      });
+      _say('하암… 잠깐 눈 좀 붙일게요. 저를 누르면 깨어나요.');
+      return;
+    }
+    if (DateTime.now().difference(_lastTalk) < const Duration(seconds: 7)) {
+      return;
+    }
+    if (widget.onRecord != null) {
+      // A dose is due: keep reminding instead of chatting.
+      _say(widget.line.text);
+      unawaited(_wave());
+      return;
+    }
+    final roll = _random.nextDouble();
+    if (roll < .35) {
+      unawaited(_walkToward((_random.nextDouble() - .5) * _width * .5));
+    } else if (roll < .55) {
+      unawaited(_wave());
+    } else if (roll < .7) {
+      unawaited(_play(_wobble));
+      unawaited(_hop2(30, 500));
+    } else {
+      unawaited(_play(_wobble));
+      _say(_idleLines[_idle++ % _idleLines.length]);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final night = _night;
+    return SizedBox(
+      height: widget.height,
+      child: ClipRect(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Image.asset(
+              stageScenes[_scene].asset,
+              fit: BoxFit.cover,
+              alignment: Alignment.bottomLeft,
+              excludeFromSemantics: true,
+            ),
+            IgnorePointer(
+              child: AnimatedOpacity(
+                opacity: night ? 1 : 0,
+                duration: const Duration(milliseconds: 800),
+                child: const DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0xCC0B1846),
+                        Color(0x882B1B4F),
+                        Color(0x00000000),
+                      ],
+                      stops: [0, .6, 1],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            IgnorePointer(
+              child: AnimatedBuilder(
+                animation: Listenable.merge([_sky, _gull]),
+                builder: (context, _) => CustomPaint(
+                  painter: _SkyPainter(
+                    time: _sky.value,
+                    night: night,
+                    gull: _gull.isAnimating ? _gull.value : null,
+                    gullTop: _gullTop,
+                  ),
+                ),
+              ),
+            ),
+            SafeArea(
+              bottom: false,
+              child: Column(
+                children: [
+                  _hud(),
+                  _bubble(),
+                  Expanded(child: _ground()),
+                  if (widget.onRecord != null) _recordButton(),
+                  _dock(),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pill({
+    required Widget child,
+    required VoidCallback onTap,
+    required String label,
+    Color color = const Color(0xE6FFFFFF),
+  }) => Semantics(
+    button: true,
+    label: label,
+    excludeSemantics: true,
+    child: Material(
+      color: color,
+      shape: const StadiumBorder(),
+      elevation: 2,
+      shadowColor: const Color(0x33000000),
+      child: InkWell(
+        customBorder: const StadiumBorder(),
+        onTap: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Center(widthFactor: 1, child: child),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _hud() {
+    final next = _pill(
+      label: widget.next == null ? '오늘 약 보기' : '${widget.next}. 오늘 약 보기',
+      onTap: widget.onToday,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.schedule_rounded,
+            size: 20,
+            color: YaksonColor.brandStrong,
+          ),
+          const SizedBox(width: 6),
+          Flexible(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                widget.next ?? '오늘 약 보기',
+                maxLines: 1,
+                style: type(16, w: FontWeight.w800),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+    final coins = _pill(
+      label: '코인 ${widget.boogi.coins}개. 부기 키우기',
+      onTap: () => widget.onTab(1),
+      color: const Color(0xF2FFF7CC),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.monetization_on_rounded,
+            size: 20,
+            color: Color(0xFFB08A00),
+          ),
+          const SizedBox(width: 4),
+          Text(
+            '${widget.boogi.coins}',
+            style: type(16, w: FontWeight.w800, c: YaksonColor.boogiText),
+          ),
+        ],
+      ),
+    );
+    final family = _pill(
+      label: '가족 화면',
+      onTap: widget.onFamily,
+      child: Text(
+        '가족 화면',
+        style: type(16, w: FontWeight.w800, c: YaksonColor.brandStrong),
+      ),
+    );
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+        child: LayoutBuilder(
+          builder: (context, box) => box.maxWidth >= 340
+              ? Row(
+                  children: [
+                    Expanded(
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: next,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    coins,
+                    const SizedBox(width: 6),
+                    family,
+                  ],
+                )
+              : Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [next, coins, family],
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _bubble() {
+    final text = _text;
+    final shown = math.min(_shown, text.length);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: widget.height * .3),
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.6,
+          child: Semantics(
+            liveRegion: true,
+            label: '부기: $text',
+            excludeSemantics: true,
+            child: CustomPaint(
+              painter: _BubblePainter(),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 26),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.topCenter,
+                  child: SizedBox(
+                    width: _width - 68,
+                    child: shown >= text.length
+                        ? Text(
+                            text,
+                            textAlign: TextAlign.center,
+                            style: type(21, w: FontWeight.w800, height: 1.4),
+                          )
+                        : Text.rich(
+                            TextSpan(
+                              children: [
+                                TextSpan(text: text.substring(0, shown)),
+                                TextSpan(
+                                  text: text.substring(shown),
+                                  style: const TextStyle(
+                                    color: Color(0x00000000),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            textAlign: TextAlign.center,
+                            style: type(21, w: FontWeight.w800, height: 1.4),
+                          ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _ground() => LayoutBuilder(
+    builder: (context, box) {
+      _width = box.maxWidth;
+      _groundHeight = box.maxHeight;
+      _figure = math.max(120, box.maxHeight * .9);
+      final scale = _scale =
+          _poseScale[_pose] ?? (_pose.startsWith('outfit_') ? .85 : .82);
+      return Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.translucent,
+              onTapUp: _onGround,
+            ),
+          ),
+          Positioned(
+            right: 12,
+            bottom: 8,
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.2,
+              child: _pill(
+                label: '배경 바꾸기. 지금은 ${stageScenes[_scene].name}',
+                onTap: _changeScene,
+                color: const Color(0xC8FFFFFF),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.place_rounded,
+                      size: 18,
+                      color: YaksonColor.brandStrong,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      stageScenes[_scene].name,
+                      style: type(14, w: FontWeight.w700),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          AnimatedBuilder(
+            animation: Listenable.merge([
+              _walk,
+              _hop,
+              _squash,
+              _wobble,
+              _breathe,
+              _talk,
+            ]),
+            builder: (context, _) => Positioned(
+              left: 0,
+              right: 0,
+              bottom: box.maxHeight * .03,
+              child: Transform.translate(
+                offset: Offset(_x, 0),
+                child: Center(child: _figureWidget(scale)),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 12,
+            bottom: 8,
+            child: _Bowl(onTap: () => unawaited(_feed())),
+          ),
+          for (final fx in _fx)
+            AnimatedBuilder(
+              animation: fx.motion,
+              builder: (context, _) {
+                final t = fx.motion.value;
+                return Positioned(
+                  left: fx.at.dx + fx.dx * t - 16,
+                  top: fx.at.dy - 90 * t,
+                  child: IgnorePointer(
+                    child: Opacity(
+                      opacity: t < .15 ? t / .15 : 1 - t,
+                      child: Transform.scale(
+                        scale: .6 + .5 * t,
+                        child: _fxPicture(fx.kind),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      );
+    },
+  );
+
+  Widget _fxPicture(String kind) => switch (kind) {
+    'heart' => const Icon(
+      Icons.favorite_rounded,
+      color: Color(0xFFFF4D6D),
+      size: 32,
+    ),
+    'spark' => const Icon(
+      Icons.auto_awesome_rounded,
+      color: Color(0xFFFFD400),
+      size: 32,
+    ),
+    _ => Text(
+      kind,
+      style: type(
+        26,
+        w: FontWeight.w800,
+        c: kind == '콩!' ? const Color(0xFFE53950) : const Color(0xFF5B6BD6),
+      ),
+    ),
+  };
+
+  Widget _figureWidget(double scale) {
+    final height = _figure * scale;
+    final hop = _hop.value;
+    final rise = hop < .45
+        ? math.sin(hop / .45 * math.pi / 2)
+        : hop < .75
+        ? math.cos((hop - .45) / .3 * math.pi / 2)
+        : 0.0;
+    final land = hop >= .6 && hop < 1 && _hop.isAnimating
+        ? math.sin((hop - .6) / .4 * math.pi) * .1
+        : 0.0;
+    final squash = _squashScale(_squash.value);
+    final breathe = Curves.easeInOut.transform(_breathe.value);
+    final talk = _talk.value;
+    final sx = squash.$1 * (1 + .014 * breathe + .03 * talk) * (1 + land);
+    final sy = squash.$2 * (1 + .026 * breathe - .025 * talk) * (1 - land);
+    final wobble = _wobbleAngle(_wobble.value);
+    final shadowScale = 1 - .45 * rise;
+    return Stack(
+      alignment: Alignment.bottomCenter,
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          bottom: 0,
+          child: IgnorePointer(
+            child: CustomPaint(
+              size: Size(height * .6 * shadowScale, 22),
+              painter: const _ShadowPainter(),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: _gestures(height, sx, sy, rise, wobble),
+        ),
+      ],
+    );
+  }
+
+  Widget _gestures(
+    double height,
+    double sx,
+    double sy,
+    double rise,
+    double wobble,
+  ) {
+    return GestureDetector(
+      onTapUp: (details) => _onTap(details, _on(details.localPosition)),
+      onLongPressStart: (details) => _onHug(_on(details.localPosition)),
+      onHorizontalDragStart: (_) {
+        _touched();
+        _rub = 0;
+        _petted = false;
+      },
+      onHorizontalDragUpdate: (details) =>
+          _onRub(details, _on(details.localPosition)),
+      onHorizontalDragEnd: (_) => setState(() => _tilt = 0),
+      child: Semantics(
+        label: '부기. 옆으로 쓰다듬거나 머리·배·발을 눌러 보세요',
+        image: true,
+        child: AnimatedRotation(
+          turns: _tilt / 360,
+          duration: const Duration(milliseconds: 350),
+          alignment: Alignment.bottomCenter,
+          child: Transform(
+            alignment: Alignment.bottomCenter,
+            transform: Matrix4.identity()
+              ..translateByDouble(0.0, -_hopHeight * rise, 0.0, 1.0)
+              ..rotateZ(wobble)
+              ..scaleByDouble(sx, sy, 1.0, 1.0),
+            child: Image.asset(
+              _asset(_pose),
+              height: height,
+              fit: BoxFit.contain,
+              gaplessPlayback: true,
+              excludeFromSemantics: true,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  (double, double) _squashScale(double t) {
+    if (t <= 0 || t >= 1) return (1, 1);
+    const keys = [(1.0, 1.0), (1.12, .86), (.94, 1.08), (1.0, 1.0)];
+    final at = t * (keys.length - 1);
+    final i = at.floor().clamp(0, keys.length - 2);
+    final f = Curves.easeOut.transform(at - i);
+    return (
+      lerpDouble(keys[i].$1, keys[i + 1].$1, f)!,
+      lerpDouble(keys[i].$2, keys[i + 1].$2, f)!,
+    );
+  }
+
+  double _wobbleAngle(double t) {
+    if (t <= 0 || t >= 1) return 0;
+    const keys = [0.0, -6.0, 5.0, -3.0, 0.0];
+    final at = t * (keys.length - 1);
+    final i = at.floor().clamp(0, keys.length - 2);
+    return lerpDouble(keys[i], keys[i + 1], at - i)! * math.pi / 180;
+  }
+
+  Widget _recordButton() => MediaQuery.withClampedTextScaling(
+    maxScaleFactor: 1.4,
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: AnimatedBuilder(
+        animation: _breathe,
+        builder: (context, child) => Transform.scale(
+          scale: 1 + .03 * Curves.easeInOut.transform(_breathe.value),
+          child: child,
+        ),
+        child: Material(
+          color: YaksonColor.brand,
+          borderRadius: BorderRadius.circular(24),
+          elevation: 4,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(24),
+            onTap: widget.onRecord,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 68),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 10,
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    figmaIcon('home_imgicon', 32),
+                    const SizedBox(width: 10),
+                    Flexible(
+                      child: Text(
+                        '약 먹었어요',
+                        textAlign: TextAlign.center,
+                        style: type(
+                          26,
+                          w: FontWeight.w800,
+                          c: YaksonColor.onColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _dock() => MediaQuery.withClampedTextScaling(
+    maxScaleFactor: 1.3,
+    child: Padding(
+      padding: EdgeInsets.fromLTRB(
+        10,
+        14,
+        10,
+        10 + MediaQuery.paddingOf(context).bottom,
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: const Color(0xB8FFFFFF),
+          borderRadius: BorderRadius.circular(24),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              _DockButton(
+                label: '오늘 약',
+                icon: figmaIcon('home_imgicon', 28),
+                onTap: widget.onToday,
+              ),
+              _DockButton(
+                label: '건강',
+                icon: const Icon(
+                  Icons.favorite_rounded,
+                  size: 28,
+                  color: YaksonColor.danger,
+                ),
+                onTap: () => widget.onTab(2),
+              ),
+              _DockButton(
+                label: '부기야',
+                icon: Transform.translate(
+                  offset: const Offset(0, -12),
+                  child: Container(
+                    width: 60,
+                    height: 60,
+                    decoration: BoxDecoration(
+                      color: YaksonColor.boogi,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 4),
+                      boxShadow: const [
+                        BoxShadow(color: Color(0x44000000), blurRadius: 10),
+                      ],
+                    ),
+                    child: const Icon(
+                      Icons.mic_rounded,
+                      size: 30,
+                      color: YaksonColor.boogiText,
+                    ),
+                  ),
+                ),
+                onTap: () {
+                  _touched();
+                  setState(() => _pose = 'good');
+                  widget.onVoice();
+                },
+                strong: true,
+              ),
+              _DockButton(
+                label: '부기',
+                icon: boogiPicture(BoogiArt.facePleased.asset, 28),
+                onTap: () => widget.onTab(1),
+              ),
+              _DockButton(
+                label: '내 약통',
+                icon: figmaIcon('home_imgicon2', 28),
+                onTap: () => widget.onTab(3),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _DockButton extends StatelessWidget {
+  const _DockButton({
+    required this.label,
+    required this.icon,
+    required this.onTap,
+    this.strong = false,
+  });
+
+  final String label;
+  final Widget icon;
+  final VoidCallback onTap;
+  final bool strong;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 60),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            icon,
+            const SizedBox(height: 2),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                label,
+                maxLines: 1,
+                style: type(
+                  15,
+                  w: FontWeight.w800,
+                  c: strong ? YaksonColor.boogiText : YaksonColor.body,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+/// A food bowl on the ground: tap it to feed 부기.
+class _Bowl extends StatelessWidget {
+  const _Bowl({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => MediaQuery.withClampedTextScaling(
+    maxScaleFactor: 1.2,
+    child: Semantics(
+      button: true,
+      label: '부기 밥 주기, 코인 ${BoogiState.mealPrice}개',
+      excludeSemantics: true,
+      child: GestureDetector(
+        onTap: onTap,
+        behavior: HitTestBehavior.opaque,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const CustomPaint(size: Size(58, 34), painter: _BowlPainter()),
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  color: const Color(0xD9FFFFFF),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  child: Text('밥 주기', style: type(14, w: FontWeight.w800)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+class _BowlPainter extends CustomPainter {
+  const _BowlPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final rice = Paint()..color = Colors.white;
+    for (final (x, y, r) in [(.3, .42, .2), (.5, .32, .24), (.7, .42, .2)]) {
+      canvas.drawCircle(Offset(w * x, h * y), h * r, rice);
+    }
+    final bowl = Path()
+      ..moveTo(0, h * .45)
+      ..lineTo(w, h * .45)
+      ..quadraticBezierTo(w * .95, h, w * .5, h)
+      ..quadraticBezierTo(w * .05, h, 0, h * .45)
+      ..close();
+    canvas.drawPath(bowl, Paint()..color = const Color(0xFF2F7DD1));
+    canvas.drawRect(
+      Rect.fromLTWH(w * .08, h * .52, w * .84, h * .08),
+      Paint()..color = const Color(0xFFFFD400),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_BowlPainter old) => false;
+}
+
+class _ShadowPainter extends CustomPainter {
+  const _ShadowPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawOval(
+    Offset.zero & size,
+    Paint()
+      ..color = const Color(0x40000000)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 6),
+  );
+
+  @override
+  bool shouldRepaint(_ShadowPainter old) => false;
+}
+
+class _BubblePainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    const tail = 14.0;
+    final body = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, 0, size.width, size.height - tail),
+      const Radius.circular(22),
+    );
+    final path = Path()
+      ..addRRect(body)
+      ..moveTo(size.width / 2 - 12, size.height - tail)
+      ..lineTo(size.width / 2, size.height)
+      ..lineTo(size.width / 2 + 12, size.height - tail)
+      ..close();
+    canvas.drawShadow(path, const Color(0x55000000), 6, false);
+    canvas.drawPath(path, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(_BubblePainter old) => false;
+}
+
+/// Clouds, a passing gull, and stars at night, drawn over the background.
+class _SkyPainter extends CustomPainter {
+  _SkyPainter({
+    required this.time,
+    required this.night,
+    required this.gull,
+    required this.gullTop,
+  });
+
+  final double time;
+  final bool night;
+  final double? gull;
+  final double gullTop;
+
+  static final _stars = List.generate(26, (i) {
+    final random = math.Random(i * 7919);
+    return (random.nextDouble(), random.nextDouble() * .4, random.nextDouble());
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final cloud = Paint()
+      ..color = Colors.white.withValues(alpha: night ? .3 : .92);
+    for (final (top, width, speed, offset) in [
+      (.012, 70.0, 1.25, .0),
+      (.05, 110.0, .85, .4),
+      (.028, 52.0, 1.6, .7),
+    ]) {
+      final x = ((time * speed + offset) % 1) * (w + 2 * width) - width;
+      _cloud(canvas, Offset(x, h * top), width, cloud);
+    }
+    if (night) {
+      final star = Paint()..color = Colors.white;
+      for (final (x, y, phase) in _stars) {
+        star.color = Colors.white.withValues(
+          alpha: .35 + .65 * (.5 + .5 * math.sin((time * 40 + phase) * 6.28)),
+        );
+        canvas.drawCircle(Offset(x * w, y * h), 1.5, star);
+      }
+      final moon = Offset(w - 48, h * .2);
+      canvas.saveLayer(Rect.fromCircle(center: moon, radius: 30), Paint());
+      canvas.drawCircle(moon, 22, Paint()..color = const Color(0xFFFFF3B0));
+      canvas.drawCircle(
+        moon.translate(10, -6),
+        20,
+        Paint()..blendMode = BlendMode.clear,
+      );
+      canvas.restore();
+    }
+    final g = gull;
+    if (g != null && !night) {
+      final at = Offset(-60 + g * (w + 120), h * gullTop - 70 * g);
+      final flap = math.sin(g * 120) * 4;
+      final wing = Path()
+        ..moveTo(at.dx, at.dy)
+        ..quadraticBezierTo(at.dx + 8, at.dy - 9 + flap, at.dx + 16, at.dy)
+        ..quadraticBezierTo(at.dx + 24, at.dy - 9 + flap, at.dx + 32, at.dy);
+      canvas.drawPath(
+        wing,
+        Paint()
+          ..color = const Color(0xFF3D4A5C)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.4
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  void _cloud(Canvas canvas, Offset at, double width, Paint paint) {
+    final s = width / 120;
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromLTWH(at.dx + 8 * s, at.dy + 24 * s, 104 * s, 20 * s),
+        Radius.circular(10 * s),
+      ),
+      paint,
+    );
+    canvas.drawCircle(at.translate(40 * s, 24 * s), 16 * s, paint);
+    canvas.drawCircle(at.translate(70 * s, 18 * s), 22 * s, paint);
+    canvas.drawCircle(at.translate(96 * s, 28 * s), 14 * s, paint);
+  }
+
+  @override
+  bool shouldRepaint(_SkyPainter old) =>
+      old.time != time || old.night != night || old.gull != gull;
+}

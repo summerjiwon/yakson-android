@@ -577,6 +577,67 @@ void main() {
     expect((await prefs.read()).health.on(now).symptoms, {Symptom.dizzy});
   });
 
+  testWidgets('부기 stands on the home stage and answers touch', (tester) async {
+    final prefs = await oneMedicine();
+    await prefs.writeBoogi(const BoogiState(coins: 15));
+    await open(tester);
+    expect(find.text('다음 약 오전 8:30'), findsOneWidget);
+    expect(find.text('약 먹었어요'), findsOneWidget);
+    expect(find.textContaining('혈압약 드실 시간이에요'), findsOneWidget);
+
+    final boogi = find.bySemanticsLabel(RegExp('^부기. 옆으로'));
+    final body = tester.getRect(boogi);
+    await tester.tapAt(body.topCenter + Offset(0, body.height * .2));
+    await tester.pumpAndSettle();
+    expect(find.text('네…? 부르셨어요?'), findsOneWidget);
+
+    await tester.dragFrom(body.center, const Offset(260, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('아이 좋아라. 더 쓰다듬어 주세요!'), findsOneWidget);
+    expect((await prefs.read()).boogi.on(now).affection, 1);
+
+    await tap(tester, '밥 주기');
+    expect(find.text('냠냠, 맛있어요! 식사 꼭 챙기세요.'), findsOneWidget);
+    expect((await prefs.read()).boogi.coins, 15 - BoogiState.mealPrice);
+    await tap(tester, '밥 주기');
+    expect(find.textContaining('코인이 모자라요'), findsOneWidget);
+
+    // 부기 comes back to the dose that is due.
+    await tester.pump(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('혈압약 드실 시간이에요'), findsOneWidget);
+
+    await tap(tester, '남포동 골목');
+    expect(find.text('전포 카페거리'), findsOneWidget);
+
+    await tap(tester, '오늘 약');
+    expect(tester.getTopLeft(find.text('오늘 먹을 약')).dy, lessThan(844));
+    expect(find.text('도와주세요\n119 전화'), findsOneWidget);
+  });
+
+  testWidgets('at night 부기 dozes and the dock still opens every tab', (
+    tester,
+  ) async {
+    await open(tester, clock: () => DateTime(2026, 12, 2, 22, 30));
+    final boogi = find.bySemanticsLabel(RegExp('^부기. 옆으로'));
+    await tester.tap(boogi);
+    await tester.pumpAndSettle();
+    expect(find.text('쿨… 졸려요. 내일 또 놀아요.'), findsOneWidget);
+    for (final (label, shown) in [
+      ('건강', '건강'),
+      ('내 약통', '설정'),
+      ('부기', '부기 옷 가게'),
+    ]) {
+      await tap(tester, label);
+      await reveal(tester, find.text(shown));
+      expect(find.text(shown), findsWidgets, reason: label);
+      await tap(tester, '홈');
+      expect(find.text('밥 주기'), findsOneWidget);
+    }
+    await tap(tester, '가족 화면');
+    expect(find.text('어르신 화면'), findsOneWidget);
+  });
+
   testWidgets('every tab lays out with large text on a small screen', (
     tester,
   ) async {
@@ -600,8 +661,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull, reason: tab);
     }
-    await tester.tap(find.text('부기'));
-    await tester.pumpAndSettle();
+    await tap(tester, '부기');
     await tap(tester, '부기 옷 가게');
     for (var i = 0; i < 12; i++) {
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -400));

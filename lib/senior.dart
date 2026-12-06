@@ -28,6 +28,8 @@ class SeniorHome extends StatelessWidget {
     required this.line,
     this.onVoice,
     this.refills = const [],
+    this.stage,
+    this.controller,
   });
 
   final DateTime now;
@@ -47,6 +49,11 @@ class SeniorHome extends StatelessWidget {
   /// Medicines running out soon, with days left.
   final List<(String, int)> refills;
 
+  /// 부기's stage, shown above the list. 부기 talks there and records the
+  /// doses that are due, so the list leaves those out.
+  final Widget? stage;
+  final ScrollController? controller;
+
   @override
   Widget build(BuildContext context) {
     final next = upcoming.firstOrNull;
@@ -54,126 +61,147 @@ class SeniorHome extends StatelessWidget {
         ? const <Dose>[]
         : upcoming.where((dose) => dose.due == next.due).toList();
     final recordable = group.where((dose) => dose.canRecord(now)).toList();
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-      children: [
+    final title = '$name, ${now.hour < 12 ? '좋은 아침이에요' : '안녕하세요'}';
+    final children = <Widget>[
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: 8,
+          runSpacing: 4,
+          children: [
+            Text(
+              '${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일',
+              style: type(18, c: YaksonColor.secondary),
+            ),
+            CoinChip(state: boogi),
+          ],
+        ),
+      ),
+      if (stage == null)
+        BoogiSays(line: line, title: title, onVoice: onVoice)
+      else
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            runSpacing: 4,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Text(title, style: type(24, w: FontWeight.w800)),
+        ),
+      const SizedBox(height: 12),
+      for (final (name, days) in refills) ...[
+        CardSurface(
+          radius: 22,
+          color: YaksonColor.warningSubtle,
+          padding: const EdgeInsets.all(20),
+          child: Text(
+            days < 0
+                ? '$name: 약이 떨어졌어요. 병원·약국 방문을 챙겨 주세요.'
+                : days == 0
+                ? '$name: 오늘 약이 떨어져요. 재처방을 챙겨 주세요.'
+                : '$name: $days일 뒤 약이 떨어져요. 병원·약국 방문을 챙겨 주세요.',
+            style: type(19, w: FontWeight.w800, c: YaksonColor.warningText),
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+      _NextCard(
+        now: now,
+        doses: group,
+        hasMedicine: hasMedicine,
+        action: next == null
+            ? onAdd
+            : recordable.isEmpty
+            ? null
+            : () => onRecord(recordable),
+        showButton: stage == null || next == null,
+      ),
+      const SizedBox(height: 12),
+      CardSurface(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 182),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                '${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일',
-                style: type(18, c: YaksonColor.secondary),
-              ),
-              CoinChip(state: boogi),
+              Text('오늘 먹을 약', style: type(20, w: FontWeight.w800)),
+              const SizedBox(height: 12),
+              if (today.isEmpty)
+                Text(
+                  '오늘 등록된 복약 일정이 없어요.',
+                  style: type(18, c: YaksonColor.secondary),
+                )
+              else
+                for (final (index, dose) in today.indexed)
+                  Padding(
+                    padding: EdgeInsets.only(
+                      bottom: index + 1 == today.length ? 0 : 12,
+                    ),
+                    child: DoseRow(
+                      dose: dose,
+                      now: now,
+                      index: index + 1,
+                      isNext: recordable.any((next) => next.key == dose.key),
+                      onRecord: dose.canRecord(now)
+                          ? () => onRecord([dose])
+                          : null,
+                    ),
+                  ),
             ],
           ),
         ),
-        BoogiSays(
-          line: line,
-          title: '$name, ${now.hour < 12 ? '좋은 아침이에요' : '안녕하세요'}',
-          onVoice: onVoice,
-        ),
-        const SizedBox(height: 12),
-        for (final (name, days) in refills) ...[
-          CardSurface(
-            radius: 22,
-            color: YaksonColor.warningSubtle,
-            padding: const EdgeInsets.all(20),
-            child: Text(
-              days < 0
-                  ? '$name: 약이 떨어졌어요. 병원·약국 방문을 챙겨 주세요.'
-                  : days == 0
-                  ? '$name: 오늘 약이 떨어져요. 재처방을 챙겨 주세요.'
-                  : '$name: $days일 뒤 약이 떨어져요. 병원·약국 방문을 챙겨 주세요.',
-              style: type(19, w: FontWeight.w800, c: YaksonColor.warningText),
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-        _NextCard(
-          now: now,
-          doses: group,
-          hasMedicine: hasMedicine,
-          action: next == null
-              ? onAdd
-              : recordable.isEmpty
-              ? null
-              : () => onRecord(recordable),
-        ),
-        const SizedBox(height: 12),
-        CardSurface(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 182),
+      ),
+      const SizedBox(height: 12),
+      LayoutBuilder(
+        builder: (context, limits) {
+          final stacked =
+              MediaQuery.textScalerOf(context).scale(22) > limits.maxWidth / 13;
+          final call = YaksonButton(
+            guardianLabel,
+            onPressed: onGuardian,
+            background: YaksonColor.surface,
+            foreground: YaksonColor.primary,
+          );
+          final help = YaksonButton(
+            '도와주세요',
+            subtitle: '119 전화',
+            onPressed: onEmergency,
+            background: YaksonColor.dangerSubtle,
+            foreground: YaksonColor.dangerText,
+          );
+          return stacked
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [call, const SizedBox(height: 12), help],
+                )
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(child: call),
+                    const SizedBox(width: 12),
+                    Expanded(child: help),
+                  ],
+                );
+        },
+      ),
+    ];
+    const padding = EdgeInsets.all(12);
+    final header = stage;
+    if (header == null) {
+      return ListView(padding: padding, children: children);
+    }
+    return SingleChildScrollView(
+      controller: controller,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          header,
+          Padding(
+            padding: padding,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('오늘 먹을 약', style: type(20, w: FontWeight.w800)),
-                const SizedBox(height: 12),
-                if (today.isEmpty)
-                  Text(
-                    '오늘 등록된 복약 일정이 없어요.',
-                    style: type(18, c: YaksonColor.secondary),
-                  )
-                else
-                  for (final (index, dose) in today.indexed)
-                    Padding(
-                      padding: EdgeInsets.only(
-                        bottom: index + 1 == today.length ? 0 : 12,
-                      ),
-                      child: DoseRow(
-                        dose: dose,
-                        now: now,
-                        index: index + 1,
-                        isNext: recordable.any((next) => next.key == dose.key),
-                        onRecord: dose.canRecord(now)
-                            ? () => onRecord([dose])
-                            : null,
-                      ),
-                    ),
-              ],
+              children: children,
             ),
           ),
-        ),
-        const SizedBox(height: 12),
-        LayoutBuilder(
-          builder: (context, limits) {
-            final stacked =
-                MediaQuery.textScalerOf(context).scale(22) >
-                limits.maxWidth / 13;
-            final call = YaksonButton(
-              guardianLabel,
-              onPressed: onGuardian,
-              background: YaksonColor.surface,
-              foreground: YaksonColor.primary,
-            );
-            final help = YaksonButton(
-              '도와주세요',
-              subtitle: '119 전화',
-              onPressed: onEmergency,
-              background: YaksonColor.dangerSubtle,
-              foreground: YaksonColor.dangerText,
-            );
-            return stacked
-                ? Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [call, const SizedBox(height: 12), help],
-                  )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: call),
-                      const SizedBox(width: 12),
-                      Expanded(child: help),
-                    ],
-                  );
-          },
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -184,12 +212,16 @@ class _NextCard extends StatelessWidget {
     required this.doses,
     required this.hasMedicine,
     required this.action,
+    this.showButton = true,
   });
 
   final DateTime now;
   final List<Dose> doses;
   final bool hasMedicine;
   final VoidCallback? action;
+
+  /// False when 부기's stage shows the button instead.
+  final bool showButton;
 
   @override
   Widget build(BuildContext context) {
@@ -259,7 +291,7 @@ class _NextCard extends StatelessWidget {
             ],
           ),
         ),
-        if (action != null)
+        if (action != null && showButton)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
             child: DecoratedBox(
