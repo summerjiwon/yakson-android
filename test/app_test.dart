@@ -635,14 +635,21 @@ void main() {
     expect(find.text('도와주세요\n119 전화'), findsOneWidget);
   });
 
-  testWidgets('at night 부기 dozes and the dock still opens every tab', (
+  testWidgets('at night 부기 still plays and the dock opens every tab', (
     tester,
   ) async {
+    await oneMedicine(minute: 1425);
     await open(tester, clock: () => DateTime(2026, 12, 2, 22, 30));
+    expect(
+      find.textContaining('부기가 옆에 있을게요. 다음 약은 오후 11:45 혈압약이에요.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('주무세요'), findsNothing);
     final boogi = find.bySemanticsLabel(RegExp('^부기. 옆으로'));
     await tester.tap(boogi);
     await tester.pumpAndSettle();
-    expect(find.text('쿨… 졸려요. 내일 또 놀아요.'), findsOneWidget);
+    expect(find.textContaining('졸려요'), findsNothing);
+    expect(find.text('배를 누르시니 웃음이 나요!'), findsOneWidget);
     for (final (label, shown) in [
       ('건강', '건강'),
       ('내 약통', '설정'),
@@ -831,6 +838,29 @@ void main() {
     expect(spoken.last, contains('저는 부기예요'));
     expect(find.text('Google Cloud 키 넣기'), findsOneWidget);
     expect(find.text('아기 갈매기 (높은 목소리)'), findsNothing);
+  });
+
+  testWidgets('with the 부기 AI key, 부기 speaks in a Gemini voice', (
+    tester,
+  ) async {
+    await YaksonPreferences().writeSettings(
+      const AppSettings(aiKey: 'test-key', participant: 'BG-TEST01'),
+    );
+    await open(tester);
+    await tap(tester, '내 약통');
+    await tap(tester, '설정');
+    await tap(tester, '부기 목소리 고르기\nAI 목소리 · 어린 부기');
+    expect(find.text('부기 AI 목소리 (추천)'), findsOneWidget);
+    await tap(tester, '신난 부기');
+    var settings = (await YaksonPreferences().read()).settings;
+    expect(settings.voice.usesAi, isTrue);
+    expect(settings.aiVoice, 'Puck');
+    expect(spoken.last, contains('저는 부기예요'));
+
+    await tap(tester, '또박또박');
+    settings = (await YaksonPreferences().read()).settings;
+    expect(settings.voice.usesAi, isFalse);
+    expect(settings.voiceStyle, 'clear');
   });
 
   testWidgets('every tab lays out with large text on a small screen', (

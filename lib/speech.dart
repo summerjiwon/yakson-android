@@ -9,9 +9,9 @@ import 'package:path_provider/path_provider.dart';
 
 /// How 부기 sounds on the phone's own speech engine.
 enum VoiceStyle {
-  cute('귀여운 부기', '높고 밝게, 조금 천천히', 1.4, .48),
-  clear('또박또박', '보통 높이로 또박또박', 1.12, .42),
-  calm('차분하게', '낮고 느리게', .95, .38);
+  cute('귀여운 부기', '조금 높고 밝게', 1.15, .47),
+  clear('또박또박', '보통 높이로 또박또박', 1.0, .42),
+  calm('차분하게', '낮고 느리게', .9, .38);
 
   const VoiceStyle(this.label, this.hint, this.pitch, this.rate);
 
@@ -56,6 +56,43 @@ CloudVoice cloudVoiceByName(String name) => cloudVoices.firstWhere(
   orElse: () => cloudVoices.first,
 );
 
+/// A Gemini voice offered for 부기. Gemini reads 부기's words with the
+/// family's 부기 AI key, so no extra setup is needed.
+class AiVoice {
+  const AiVoice(this.name, this.label, this.hint);
+
+  final String name;
+  final String label;
+  final String hint;
+}
+
+const aiVoices = [
+  AiVoice('Leda', '어린 부기', '밝고 어린 목소리 (추천)'),
+  AiVoice('Puck', '신난 부기', '명랑하고 통통 튀는 목소리'),
+  AiVoice('Achird', '친근한 부기', '다정한 이웃 같은 목소리'),
+  AiVoice('Sulafat', '따뜻한 부기', '포근하고 차분한 목소리'),
+  AiVoice('Kore', '또렷한 부기', '또박또박 분명한 목소리'),
+];
+
+AiVoice aiVoiceByName(String name) => aiVoices.firstWhere(
+  (voice) => voice.name == name,
+  orElse: () => aiVoices.first,
+);
+
+/// Gemini speech models, tried in order until one answers, so a renamed
+/// model does not silence 부기.
+const geminiSpeechModels = [
+  'gemini-2.5-flash-preview-tts',
+  'gemini-2.5-flash-tts',
+  'gemini-2.5-pro-preview-tts',
+];
+
+/// How Gemini is asked to sound like 부기.
+String boogiSpeechPrompt(String text) =>
+    'Read this aloud in Korean as 부기, a cute and cheerful young seagull '
+    'character from Busan. Speak warmly, a little slowly and very clearly, '
+    'as if to a grandparent you love: $text';
+
 /// Everything that decides how 부기's words are read aloud.
 class VoiceSettings {
   const VoiceSettings({
@@ -64,6 +101,9 @@ class VoiceSettings {
     this.cloud = false,
     this.cloudKey = '',
     this.cloudVoice = '',
+    this.ai = false,
+    this.aiKey = '',
+    this.aiVoice = '',
   });
 
   final VoiceStyle style;
@@ -76,7 +116,63 @@ class VoiceSettings {
   final String cloudKey;
   final String cloudVoice;
 
+  /// Reads with a Gemini voice using the 부기 AI key.
+  final bool ai;
+  final String aiKey;
+  final String aiVoice;
+
   bool get usesCloud => cloud && cloudKey.trim().isNotEmpty;
+  bool get usesAi => ai && aiKey.trim().isNotEmpty;
+}
+
+/// Scores a phone voice: natural, premium and high-quality voices first.
+int voiceScore(Map<dynamic, dynamic> voice) {
+  final name = '${voice['name']}'.toLowerCase();
+  final quality = '${voice['quality'] ?? ''}'.toLowerCase();
+  var score = 0;
+  for (final (word, points) in const [
+    ('natural', 6),
+    ('neural', 6),
+    ('online', 4),
+    ('premium', 5),
+    ('enhanced', 4),
+    ('wavenet', 5),
+    ('google', 2),
+    ('yuna', 1),
+    ('compact', -4),
+    ('eloquence', -3),
+  ]) {
+    if (name.contains(word)) score += points;
+  }
+  score += switch (quality) {
+    'very high' || '500' => 4,
+    'high' || '400' => 2,
+    'low' || 'very low' || '200' || '100' => -2,
+    _ => 0,
+  };
+  return score;
+}
+
+/// The best Korean voice among [voices], or null when there is none.
+Map<dynamic, dynamic>? bestKoreanVoice(List<dynamic> voices) {
+  final korean = [
+    for (final voice in voices)
+      if (voice is Map && '${voice['locale']}'.toLowerCase().startsWith('ko'))
+        voice,
+  ];
+  if (korean.isEmpty) return null;
+  korean.sort((a, b) => voiceScore(b).compareTo(voiceScore(a)));
+  return korean.first;
+}
+
+/// Gemini answered with an HTTP error.
+class SpeechHttpError implements Exception {
+  const SpeechHttpError(this.status);
+
+  final int status;
+
+  @override
+  String toString() => 'Speech $status';
 }
 
 /// Reads 부기's words aloud: with a Google Cloud voice when the family set
@@ -88,7 +184,14 @@ class BoogiVoice {
   final http.Client _client;
   FlutterTts? _tts;
   AudioPlayer? _player;
-  String _appliedVoice = '';
+  String? _appliedVoice;
+
+  /// The Gemini speech model that answered last.
+  String? _aiModel;
+
+  /// After Gemini says the daily allowance is used up, 부기 speaks with the
+  /// phone's voice for a while instead of waiting each time.
+  DateTime? _aiPausedUntil;
 
   /// Korean voices installed on the phone, as "name|locale".
   Future<List<String>> deviceVoices() async {
@@ -116,6 +219,19 @@ class BoogiVoice {
 
   /// Speaks [text] and returns once it has been read out.
   Future<void> say(String text, VoiceSettings settings) async {
+    final paused = _aiPausedUntil;
+    if (settings.usesAi && (paused == null || DateTime.now().isAfter(paused))) {
+      try {
+        await _play(await aiAudio(text, settings), wav: true);
+        return;
+      } on SpeechHttpError catch (error) {
+        if (error.status == 429) {
+          _aiPausedUntil = DateTime.now().add(const Duration(minutes: 30));
+        }
+      } on Object {
+        // Falls back below.
+      }
+    }
     if (settings.usesCloud) {
       try {
         final audio = await cloudAudio(text, settings);
@@ -133,16 +249,71 @@ class BoogiVoice {
   Future<void> sayCloud(String text, VoiceSettings settings) async =>
       _play(await cloudAudio(text, settings));
 
+  /// Speaks with the Gemini voice only, and throws when it fails.
+  Future<void> sayAi(String text, VoiceSettings settings) async {
+    _aiPausedUntil = null;
+    await _play(await aiAudio(text, settings), wav: true);
+  }
+
+  /// WAV of [text] in the chosen Gemini voice, from the phone's cache when
+  /// it was made before.
+  Future<Uint8List> aiAudio(String text, VoiceSettings settings) async {
+    final voice = aiVoiceByName(settings.aiVoice);
+    final cache = await _cacheFile('gemini:${voice.name}:$text', 'wav');
+    if (cache != null && await cache.exists()) return cache.readAsBytes();
+    Object? last;
+    final models = [
+      ?_aiModel,
+      ...geminiSpeechModels.where((model) => model != _aiModel),
+    ];
+    for (final model in models) {
+      try {
+        final audio = await geminiSpeech(
+          _client,
+          key: settings.aiKey.trim(),
+          voice: voice.name,
+          text: text,
+          model: model,
+        );
+        _aiModel = model;
+        if (cache != null) {
+          await cache.parent.create(recursive: true);
+          await cache.writeAsBytes(audio, flush: true);
+        }
+        return audio;
+      } on SpeechHttpError catch (error) {
+        last = error;
+        // A missing or renamed model: try the next one.
+        if (error.status != 404 && error.status != 400) rethrow;
+      }
+    }
+    throw last ?? const SpeechHttpError(404);
+  }
+
   Future<void> _device(String text, VoiceSettings settings) async {
     final tts = _tts ??= FlutterTts();
     await tts.awaitSpeakCompletion(true);
     await tts.setLanguage('ko-KR');
     if (settings.deviceVoice != _appliedVoice) {
+      _appliedVoice = settings.deviceVoice;
       final parts = settings.deviceVoice.split('|');
       if (parts.length == 2) {
         await tts.setVoice({'name': parts[0], 'locale': parts[1]});
+      } else {
+        // No voice chosen: use the most natural Korean voice on the phone.
+        try {
+          final voices = await tts.getVoices as List<dynamic>?;
+          final best = bestKoreanVoice(voices ?? const []);
+          if (best != null) {
+            await tts.setVoice({
+              'name': '${best['name']}',
+              'locale': '${best['locale']}',
+            });
+          }
+        } on Object {
+          // Keeps the engine's default voice.
+        }
       }
-      _appliedVoice = settings.deviceVoice;
     }
     await tts.setPitch(settings.style.pitch);
     await tts.setSpeechRate(settings.style.rate);
@@ -150,16 +321,19 @@ class BoogiVoice {
     await tts.speak(text);
   }
 
-  Future<void> _play(Uint8List audio) async {
+  Future<void> _play(Uint8List audio, {bool wav = false}) async {
     final player = _player ??= AudioPlayer();
     await player.stop();
     final done = player.onPlayerComplete.first;
+    final mime = wav ? 'audio/wav' : 'audio/mpeg';
     if (kIsWeb) {
-      await player.play(BytesSource(audio, mimeType: 'audio/mpeg'));
+      await player.play(BytesSource(audio, mimeType: mime));
     } else {
-      final file = File('${(await getTemporaryDirectory()).path}/boogi.mp3');
+      final file = File(
+        '${(await getTemporaryDirectory()).path}/boogi.${wav ? 'wav' : 'mp3'}',
+      );
       await file.writeAsBytes(audio, flush: true);
-      await player.play(DeviceFileSource(file.path, mimeType: 'audio/mpeg'));
+      await player.play(DeviceFileSource(file.path, mimeType: mime));
     }
     await done.timeout(const Duration(seconds: 30), onTimeout: () {});
   }
@@ -168,7 +342,7 @@ class BoogiVoice {
   /// when it was made before.
   Future<Uint8List> cloudAudio(String text, VoiceSettings settings) async {
     final voice = cloudVoiceByName(settings.cloudVoice);
-    final cache = await _cacheFile('${voice.name}:${voice.pitch}:$text');
+    final cache = await _cacheFile('${voice.name}:${voice.pitch}:$text', 'mp3');
     if (cache != null && await cache.exists()) return cache.readAsBytes();
     final audio = await synthesize(
       _client,
@@ -183,11 +357,11 @@ class BoogiVoice {
     return audio;
   }
 
-  Future<File?> _cacheFile(String id) async {
+  Future<File?> _cacheFile(String id, String extension) async {
     if (kIsWeb) return null;
     try {
       final base = await getApplicationSupportDirectory();
-      return File('${base.path}/boogi_voice/${stableHash(id)}.mp3');
+      return File('${base.path}/boogi_voice/${stableHash(id)}.$extension');
     } on Object {
       return null;
     }
@@ -225,6 +399,87 @@ Future<Uint8List> synthesize(
     throw const FormatException('No audio');
   }
   return base64Decode(audio);
+}
+
+/// Asks Gemini to read [text] in [voice] like 부기, and returns a WAV file.
+Future<Uint8List> geminiSpeech(
+  http.Client client, {
+  required String key,
+  required String voice,
+  required String text,
+  String model = 'gemini-2.5-flash-preview-tts',
+}) async {
+  final response = await client
+      .post(
+        Uri.https(
+          'generativelanguage.googleapis.com',
+          '/v1beta/models/${Uri.encodeComponent(model)}:generateContent',
+        ),
+        headers: {'Content-Type': 'application/json', 'x-goog-api-key': key},
+        body: jsonEncode({
+          'contents': [
+            {
+              'parts': [
+                {'text': boogiSpeechPrompt(text)},
+              ],
+            },
+          ],
+          'generationConfig': {
+            'responseModalities': ['AUDIO'],
+            'speechConfig': {
+              'voiceConfig': {
+                'prebuiltVoiceConfig': {'voiceName': voice},
+              },
+            },
+          },
+        }),
+      )
+      .timeout(const Duration(seconds: 30));
+  if (response.statusCode != 200) throw SpeechHttpError(response.statusCode);
+  final body = jsonDecode(utf8.decode(response.bodyBytes));
+  final parts = switch (body) {
+    {'candidates': [{'content': {'parts': final List<dynamic> parts}}, ...]} =>
+      parts,
+    _ => const <dynamic>[],
+  };
+  for (final part in parts) {
+    if (part case {
+      'inlineData': {'data': final String data, 'mimeType': final String mime},
+    } when data.isNotEmpty) {
+      final audio = base64Decode(data);
+      if (mime.contains('wav')) return audio;
+      final rate = int.tryParse(
+        RegExp(r'rate=(\d+)').firstMatch(mime)?.group(1) ?? '',
+      );
+      return pcmToWav(audio, rate: rate ?? 24000);
+    }
+  }
+  throw const FormatException('No audio');
+}
+
+/// Wraps 16-bit mono PCM in a WAV header so every player can play it.
+Uint8List pcmToWav(Uint8List pcm, {int rate = 24000}) {
+  final header = ByteData(44);
+  void text(int at, String value) {
+    for (var i = 0; i < value.length; i++) {
+      header.setUint8(at + i, value.codeUnitAt(i));
+    }
+  }
+
+  text(0, 'RIFF');
+  header.setUint32(4, 36 + pcm.length, Endian.little);
+  text(8, 'WAVE');
+  text(12, 'fmt ');
+  header.setUint32(16, 16, Endian.little);
+  header.setUint16(20, 1, Endian.little);
+  header.setUint16(22, 1, Endian.little);
+  header.setUint32(24, rate, Endian.little);
+  header.setUint32(28, rate * 2, Endian.little);
+  header.setUint16(32, 2, Endian.little);
+  header.setUint16(34, 16, Endian.little);
+  text(36, 'data');
+  header.setUint32(40, pcm.length, Endian.little);
+  return Uint8List.fromList([...header.buffer.asUint8List(), ...pcm]);
 }
 
 /// A 64-bit FNV-1a hash in hex: the same on every phone and every run.

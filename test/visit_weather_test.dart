@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -7,6 +8,7 @@ import 'package:yakson_care/dose.dart';
 import 'package:yakson_care/reminders.dart';
 import 'package:yakson_care/report.dart';
 import 'package:yakson_care/senior.dart';
+import 'package:yakson_care/speech.dart';
 import 'package:yakson_care/voice.dart';
 import 'package:yakson_care/weather.dart';
 
@@ -246,6 +248,138 @@ void main() {
     test('Korean endings follow the last letter', () {
       expect(copula('혈압약'), '이에요');
       expect(copula('동네 내과'), '예요');
+    });
+  });
+
+  group('부기 voice', () {
+    test('Gemini reads 부기 lines and returns a playable WAV', () async {
+      late http.Request sent;
+      final pcm = Uint8List.fromList(List.generate(480, (i) => i % 256));
+      final client = MockClient((request) async {
+        sent = request;
+        return http.Response(
+          jsonEncode({
+            'candidates': [
+              {
+                'content': {
+                  'parts': [
+                    {
+                      'inlineData': {
+                        'mimeType': 'audio/L16;codec=pcm;rate=24000',
+                        'data': base64Encode(pcm),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          200,
+        );
+      });
+      final wav = await geminiSpeech(
+        client,
+        key: 'k',
+        voice: 'Leda',
+        text: '약 드실 시간이에요.',
+      );
+      expect(sent.url.path, contains('gemini-2.5-flash-preview-tts'));
+      expect(sent.headers['x-goog-api-key'], 'k');
+      final body = jsonDecode(sent.body) as Map<String, dynamic>;
+      expect(body['generationConfig']['responseModalities'], ['AUDIO']);
+      expect(
+        body['generationConfig']['speechConfig']['voiceConfig']['prebuiltVoiceConfig']['voiceName'],
+        'Leda',
+      );
+      expect(body['contents'][0]['parts'][0]['text'], endsWith('약 드실 시간이에요.'));
+      expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+      expect(String.fromCharCodes(wav.sublist(8, 12)), 'WAVE');
+      expect(ByteData.sublistView(wav).getUint32(24, Endian.little), 24000);
+      expect(wav.length, 44 + pcm.length);
+    });
+
+    test('a renamed model is skipped, a used-up allowance is not', () async {
+      final asked = <String>[];
+      final engine = BoogiVoice(
+        client: MockClient((request) async {
+          asked.add(request.url.pathSegments.last);
+          if (asked.length == 1) return http.Response('', 404);
+          return http.Response(
+            jsonEncode({
+              'candidates': [
+                {
+                  'content': {
+                    'parts': [
+                      {
+                        'inlineData': {
+                          'mimeType': 'audio/wav',
+                          'data': base64Encode([1, 2, 3]),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            200,
+          );
+        }),
+      );
+      const settings = VoiceSettings(ai: true, aiKey: 'k');
+      expect(await engine.aiAudio('안녕', settings), [1, 2, 3]);
+      expect(asked, [
+        '${geminiSpeechModels[0]}:generateContent',
+        '${geminiSpeechModels[1]}:generateContent',
+      ]);
+      await engine.aiAudio('또 만나요', settings);
+      expect(asked.last, '${geminiSpeechModels[1]}:generateContent');
+
+      final busy = BoogiVoice(
+        client: MockClient((_) async => http.Response('', 429)),
+      );
+      await expectLater(
+        busy.aiAudio('안녕', settings),
+        throwsA(isA<SpeechHttpError>().having((e) => e.status, 'status', 429)),
+      );
+    });
+
+    test('the most natural Korean phone voice is picked', () {
+      final best = bestKoreanVoice([
+        {'name': 'Samantha', 'locale': 'en-US'},
+        {'name': 'Yuna (Compact)', 'locale': 'ko-KR'},
+        {
+          'name': 'Microsoft SunHi Online (Natural) - Korean',
+          'locale': 'ko-KR',
+        },
+        {'name': 'Google 한국의', 'locale': 'ko-KR'},
+      ]);
+      expect(best?['name'], contains('SunHi'));
+      expect(
+        bestKoreanVoice([
+          {'name': 'ko-kr-x-ism-local', 'locale': 'ko-KR', 'quality': 'normal'},
+          {
+            'name': 'ko-kr-x-kob-network',
+            'locale': 'ko-KR',
+            'quality': 'very high',
+          },
+        ])?['name'],
+        'ko-kr-x-kob-network',
+      );
+      expect(bestKoreanVoice([]), isNull);
+    });
+
+    test('the AI voice is on by default and needs the AI key', () {
+      final fresh = AppSettings.fromJson({'aiKey': '', 'participant': ''});
+      expect(fresh.voiceAi, isTrue);
+      expect(fresh.voice.usesAi, isFalse);
+      final keyed = fresh.copyWith(aiKey: 'k');
+      expect(keyed.voice.usesAi, isTrue);
+      expect(aiVoiceByName(keyed.aiVoice).name, 'Leda');
+      final off = AppSettings.fromJson(
+        keyed.copyWith(voiceAi: false, aiVoice: 'Puck').toJson(),
+      );
+      expect(off.voice.usesAi, isFalse);
+      expect(off.aiVoice, 'Puck');
     });
   });
 }

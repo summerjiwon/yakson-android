@@ -87,12 +87,21 @@ const _poseScale = {
 
 /// Things 부기 says on its own when nothing else is going on.
 const _idleLines = [
-  '오늘 날씨가 참 좋네요. 산책 10분 어떠세요?',
   '물 한 잔 드셨어요? 저도 한 모금!',
   '저를 옆으로 살살 쓰다듬어 주세요.',
   '제 배를 세 번 톡톡 누르면 춤을 춰요.',
   '바닥을 누르면 그쪽으로 걸어가요.',
   '"부기야"를 누르고 말씀해 보세요.',
+];
+
+/// Late at night 부기 stays up with the person instead of going to bed.
+const _nightLines = [
+  '늦게까지 계시네요. 부기가 옆에 있을게요.',
+  '잠이 안 오세요? 부기랑 조금 더 놀아요!',
+  '따뜻한 물 한 잔 어떠세요? 저도 한 모금!',
+  '제 배를 세 번 톡톡 누르면 춤을 춰요.',
+  '심심하면 "부기야"를 누르고 말씀해 보세요.',
+  '밤하늘에 별이 반짝반짝, 예쁘네요.',
 ];
 
 /// The home screen: 부기 stands in a 부산 street, talks in a speech bubble
@@ -236,7 +245,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   double get _x => lerpDouble(_walkFrom, _walkTo, _walk.value)!;
 
   String get _rest {
-    if (_night || _asleep) return 'tired';
+    if (_asleep) return 'tired';
     final outfit = outfitById(widget.boogi.outfit);
     return outfit.id == 'base' ? 'base' : outfit.file;
   }
@@ -517,11 +526,6 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     _taps
       ..removeWhere((tap) => now.difference(tap).inMilliseconds > 900)
       ..add(now);
-    if (_night) {
-      _react('tired', '쿨… 졸려요. 내일 또 놀아요.', hold: 1600);
-      _burst('Zzz', at);
-      return;
-    }
     _pokes
       ..removeWhere((poke) => now.difference(poke).inSeconds >= 5)
       ..add(now);
@@ -623,7 +627,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   void _live() {
     if (!mounted || _busy) return;
     final quiet = DateTime.now().difference(_lastTouch);
-    if (_night || _asleep) {
+    if (_asleep) {
       if (_random.nextBool()) _burst('Zzz', _head.translate(30, 0));
       return;
     }
@@ -654,8 +658,26 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       unawaited(_hop2(30, 500));
     } else {
       unawaited(_play(_wobble));
-      _say(_idleLines[_idle++ % _idleLines.length]);
+      _say(_idleLine());
     }
+  }
+
+  /// Something to say while nothing is going on, fitting the hour and the
+  /// weather.
+  String _idleLine() {
+    final turn = _idle++;
+    if (_night) return _nightLines[turn % _nightLines.length];
+    if (turn % (_idleLines.length + 1) == 0) {
+      return switch (widget.weather?.kind) {
+        WeatherKind.rain ||
+        WeatherKind.storm => '비가 오네요. 오늘은 집 안에서 가볍게 몸을 움직여요.',
+        WeatherKind.snow => '눈이 와요! 밖은 미끄러우니 창밖으로 구경해요.',
+        _ when (widget.weather?.high ?? 20) >= 31 => '더운 날이에요. 시원한 물 한 잔 드세요.',
+        _ when (widget.weather?.low ?? 10) <= -3 => '추운 날이에요. 따뜻하게 입고 계세요.',
+        _ => '오늘 산책 10분 어떠세요? 부기도 따라갈게요.',
+      };
+    }
+    return _idleLines[turn % (_idleLines.length + 1) - 1];
   }
 
   @override

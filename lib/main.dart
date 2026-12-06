@@ -1744,10 +1744,16 @@ class _HomeState extends State<_Home> {
       builder: (_) => StatefulBuilder(
         builder: (context, refresh) {
           final voice = _settings.voice;
-          Future<void> save(AppSettings next, {bool cloud = false}) async {
+          Future<void> save(
+            AppSettings next, {
+            bool cloud = false,
+            bool ai = false,
+          }) async {
             if (!await _saveSettings(next) || !context.mounted) return;
             refresh(() {});
-            if (cloud) {
+            if (ai) {
+              await _previewAi();
+            } else if (cloud) {
               await _previewCloud();
             } else {
               await _speakNow(_voiceSample, next.voice);
@@ -1830,6 +1836,57 @@ class _HomeState extends State<_Home> {
                     child: Text('부기 목소리', style: type(32, w: FontWeight.w800)),
                   ),
                   CardSurface(
+                    color: YaksonColor.boogiSubtle,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          '부기 AI 목소리 (추천)',
+                          style: type(22, w: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _settings.hasAi
+                              ? '부기 AI 키로 사람처럼 자연스럽고 귀여운 부기 목소리를 만들어요. '
+                                    '한 번 들은 말은 휴대폰에 저장해 다시 받지 않아요. '
+                                    '무료 사용량을 다 쓰거나 인터넷이 안 되면 잠시 휴대폰 목소리로 말해요.'
+                              : '부기 AI 키(무료 Gemini 키)를 넣으면 기계 소리 대신 사람처럼 '
+                                    '자연스럽고 귀여운 부기 목소리로 말해요.',
+                          style: type(17, c: YaksonColor.secondary),
+                        ),
+                        const SizedBox(height: 12),
+                        if (!_settings.hasAi)
+                          YaksonButton(
+                            '부기 AI 키 넣기',
+                            minHeight: 56,
+                            size: 18,
+                            onPressed: () async {
+                              await _editAiKey();
+                              if (context.mounted) refresh(() {});
+                            },
+                          )
+                        else
+                          for (final item in aiVoices)
+                            choice(
+                              title: item.label,
+                              subtitle: item.hint,
+                              selected:
+                                  voice.usesAi &&
+                                  aiVoiceByName(voice.aiVoice).name ==
+                                      item.name,
+                              onTap: () => save(
+                                _settings.copyWith(
+                                  voiceAi: true,
+                                  aiVoice: item.name,
+                                ),
+                                ai: true,
+                              ),
+                            ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  CardSurface(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
@@ -1847,11 +1904,15 @@ class _HomeState extends State<_Home> {
                           choice(
                             title: style.label,
                             subtitle: style.hint,
-                            selected: !voice.usesCloud && voice.style == style,
+                            selected:
+                                !voice.usesAi &&
+                                !voice.usesCloud &&
+                                voice.style == style,
                             onTap: () => save(
                               _settings.copyWith(
                                 voiceStyle: style.name,
                                 voiceCloud: false,
+                                voiceAi: false,
                               ),
                             ),
                           ),
@@ -1871,12 +1932,13 @@ class _HomeState extends State<_Home> {
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
                                 choice(
-                                  title: '기본 목소리',
+                                  title: '가장 자연스러운 목소리 (자동)',
                                   selected: voice.deviceVoice.isEmpty,
                                   onTap: () => save(
                                     _settings.copyWith(
                                       deviceVoice: '',
                                       voiceCloud: false,
+                                      voiceAi: false,
                                     ),
                                   ),
                                 ),
@@ -1889,6 +1951,7 @@ class _HomeState extends State<_Home> {
                                       _settings.copyWith(
                                         deviceVoice: item,
                                         voiceCloud: false,
+                                        voiceAi: false,
                                       ),
                                     ),
                                   ),
@@ -1946,6 +2009,7 @@ class _HomeState extends State<_Home> {
                               title: item.label,
                               subtitle: item.name,
                               selected:
+                                  !voice.usesAi &&
                                   voice.usesCloud &&
                                   cloudVoiceByName(voice.cloudVoice).name ==
                                       item.name,
@@ -1953,6 +2017,7 @@ class _HomeState extends State<_Home> {
                                 _settings.copyWith(
                                   voiceCloud: true,
                                   cloudVoice: item.name,
+                                  voiceAi: false,
                                 ),
                                 cloud: true,
                               ),
@@ -1969,6 +2034,31 @@ class _HomeState extends State<_Home> {
       ),
     ),
   );
+
+  Future<void> _previewAi() async {
+    final speak = widget.speak;
+    if (speak != null) return speak(_voiceSample);
+    try {
+      _speaking = true;
+      await (_voiceEngine ??= BoogiVoice()).sayAi(
+        _voiceSample,
+        _settings.voice,
+      );
+    } on SpeechHttpError catch (error) {
+      if (mounted) {
+        _notice(
+          error.status == 429
+              ? '오늘 무료 AI 목소리 사용량을 다 썼어요. 그동안은 휴대폰 목소리로 말하고, '
+                    '한 번 들은 말은 계속 AI 목소리로 나와요.'
+              : 'AI 목소리를 받지 못했어요. 부기 AI 키를 확인해 주세요.',
+        );
+      }
+    } on Object {
+      if (mounted) _notice('AI 목소리를 받지 못했어요. 인터넷 연결을 확인해 주세요.');
+    } finally {
+      _speaking = false;
+    }
+  }
 
   Future<void> _previewCloud() async {
     final speak = widget.speak;
@@ -2330,7 +2420,9 @@ class _HomeState extends State<_Home> {
               padding: const EdgeInsets.only(right: 12, bottom: 8),
               child: YaksonButton(
                 '부기 목소리 고르기',
-                subtitle: _settings.voice.usesCloud
+                subtitle: _settings.voice.usesAi
+                    ? 'AI 목소리 · ${aiVoiceByName(_settings.aiVoice).label}'
+                    : _settings.voice.usesCloud
                     ? '고급 목소리 · ${cloudVoiceByName(_settings.cloudVoice).label}'
                     : _settings.voice.style.label,
                 minHeight: 56,
@@ -2638,7 +2730,15 @@ class _HomeState extends State<_Home> {
       return BoogiLine(BoogiArt.love.asset, '오늘 약을 모두 드셨어요! 정말 잘하셨어요.');
     }
     if (now.hour >= 22 || now.hour < 6) {
-      return BoogiLine(BoogiArt.faceSleep.asset, '푹 주무세요. 내일 만나요.');
+      final next = upcoming.firstOrNull;
+      return BoogiLine(
+        BoogiArt.facePleased.asset,
+        next == null
+            ? '늦게까지 계시네요. 부기가 옆에 있을게요. 심심하면 저를 눌러 주세요.'
+            : '늦게까지 계시네요. 부기가 옆에 있을게요. '
+                  '다음 약은 ${calendarDay(next.due) == calendarDay(now) ? '' : '내일 '}'
+                  '${clockText(next.due)} ${next.name}${copula(next.name)}.',
+      );
     }
     if (_weather?.advice case final String advice when now.hour < 21) {
       return BoogiLine(BoogiArt.teacher.asset, advice);
