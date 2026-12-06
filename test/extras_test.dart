@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:yakson_care/ai.dart';
 import 'package:yakson_care/boogi.dart';
+import 'package:yakson_care/boogi_3d.dart';
 import 'package:yakson_care/boogi_ui.dart';
 import 'package:yakson_care/dose.dart';
 import 'package:yakson_care/health.dart';
@@ -299,13 +300,13 @@ void main() {
     expect(hits.last, contains(BoogiAi.fallbackModel));
   });
 
-  test('3D poses follow what 부기 says', () {
-    expect(poseFor(BoogiArt.hello.asset), Boogi3DPose.wave);
-    expect(poseFor(BoogiArt.proud.asset), Boogi3DPose.dance);
-    expect(poseFor(BoogiArt.faceWink.asset), Boogi3DPose.wink);
-    expect(poseFor(BoogiArt.confused.asset), Boogi3DPose.think);
-    expect(poseFor(BoogiArt.base.asset), Boogi3DPose.stand);
-    expect(boogi3DTurn, hasLength(6));
+  test('3D 부기 moves with what 부기 says', () {
+    expect(moveFor(BoogiArt.hello.asset), BoogiMove.wave);
+    expect(moveFor(BoogiArt.proud.asset), BoogiMove.dance);
+    expect(moveFor(BoogiArt.faceWink.asset), BoogiMove.wink);
+    expect(moveFor(BoogiArt.confused.asset), BoogiMove.think);
+    expect(moveFor(BoogiArt.base.asset), BoogiMove.idle);
+    expect(moveFor('assets/boogi/dress/hanbok_cheer.png'), BoogiMove.cheer);
   });
 
   test('ranking settings keep the secret out of reports', () async {
@@ -364,13 +365,15 @@ void main() {
     await expectLater(down.leaderboard('all'), throwsA(isA<RankException>()));
   });
 
-  test('outfits show the drawn 부기, the plain one shows 3D', () {
+  test('changing clothes keeps the 3D or drawn view 부기 was shown in', () {
     var state = const BoogiState(coins: 100);
     expect(state.view3d, isTrue);
     state = state.buy(outfits[1]);
-    expect(state.view3d, isFalse);
-    expect(state.wear(outfits.first).view3d, isTrue);
-    expect(state.wear(outfits[1]).view3d, isFalse);
+    expect(state.outfit, outfits[1].id);
+    expect(state.view3d, isTrue);
+    state = state.copyWith(view3d: false);
+    expect(state.wear(outfits.first).view3d, isFalse);
+    expect(state.wear(outfits.first).outfit, 'base');
     final legacy = Map<String, dynamic>.of(state.toJson())..remove('view3d');
     expect(BoogiState.fromJson(legacy).view3d, isTrue);
     expect(BoogiState.fromJson(state.toJson()).view3d, isFalse);

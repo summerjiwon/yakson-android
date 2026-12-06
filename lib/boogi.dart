@@ -7,7 +7,8 @@ import 'dose.dart';
 const boogiCopyright =
     '부기 캐릭터 ©2021. Busan Metropolitan City All Rights Reserved.\n'
     '공공누리 제4유형(출처표시·상업적 이용금지·변경금지)에 따라 원본 그대로 사용했어요. '
-    '옷 입은 동작 그림만 원본 옷 그림과 동작 그림을 합쳤어요.';
+    '옷 입은 동작 그림만 원본 옷 그림과 동작 그림을 합쳤어요. '
+    '3D 부기는 부산시 3D 가이드의 비율대로 앱이 직접 만든 모델이에요.';
 
 enum BoogiArt {
   base('base'),
@@ -279,14 +280,12 @@ class BoogiState {
       coins: coins - item.price,
       owned: {...owned, item.id},
       outfit: item.id,
-      view3d: false,
     );
   }
 
-  /// Wearing an outfit shows the drawn 부기; the plain one shows 3D 부기.
-  BoogiState wear(Outfit item) => owned.contains(item.id)
-      ? copyWith(outfit: item.id, view3d: item.id == 'base')
-      : this;
+  /// Puts on an outfit 부기 owns; 3D 부기 and the drawn one both wear it.
+  BoogiState wear(Outfit item) =>
+      owned.contains(item.id) ? copyWith(outfit: item.id) : this;
 
   factory BoogiState.fromJson(Map<String, dynamic> json) {
     final coins = json['coins'] as int;

@@ -1193,7 +1193,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                     const SizedBox(width: 4),
                     Text(
                       stageScenes[_scene].name,
-                      style: type(14, w: FontWeight.w700),
+                      style: type(16, w: FontWeight.w700),
                     ),
                   ],
                 ),
@@ -1632,7 +1632,7 @@ class _Bowl extends StatelessWidget {
                     horizontal: 8,
                     vertical: 2,
                   ),
-                  child: Text('밥 주기', style: type(14, w: FontWeight.w800)),
+                  child: Text('밥 주기', style: type(16, w: FontWeight.w800)),
                 ),
               ),
             ],

@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
 import 'package:yakson_care/boogi.dart';
+import 'package:yakson_care/boogi_3d.dart';
 import 'package:yakson_care/dose.dart';
 import 'package:yakson_care/health.dart';
 import 'package:yakson_care/main.dart';
@@ -488,30 +489,48 @@ void main() {
     expect(saved.outfit, 'hanbok');
     expect(saved.coins, 65 + Mission.attendance.coins - 10 - 60);
     expect(saved.on(now).affection, 1);
-    expect(saved.view3d, isFalse, reason: 'a new outfit shows the drawn 부기');
+    expect(saved.view3d, isTrue, reason: '3D 부기 wears the new outfit too');
 
     tester.state<NavigatorState>(find.byType(Navigator)).pop();
     await tester.pumpAndSettle();
     await top(tester);
+    expect(find.bySemanticsLabel('한복 옷을 입은 3D 부기'), findsOneWidget);
+    await tap(tester, '그림 부기');
+    expect((await prefs.read()).boogi.view3d, isFalse);
     expect(find.bySemanticsLabel('한복 옷을 입은 부기'), findsOneWidget);
     await tap(tester, '3D 부기');
     expect((await prefs.read()).boogi.view3d, isTrue);
-    expect(find.bySemanticsLabel(RegExp('3D 부기')), findsWidgets);
+    expect(find.bySemanticsLabel('한복 옷을 입은 3D 부기'), findsOneWidget);
   });
 
-  testWidgets('3D 부기 poses with what it says and turns when dragged', (
+  testWidgets('3D 부기 moves with what it says, when touched and when asked', (
     tester,
   ) async {
     await open(tester);
     await tap(tester, '부기');
-    expect(find.bySemanticsLabel('서 있는 3D 부기'), findsOneWidget);
+    expect(find.byType(BoogiModelView), findsOneWidget);
+    expect(find.bySemanticsLabel('3D 부기'), findsWidgets);
+    BoogiMove move() =>
+        tester.state<BoogiModelViewState>(find.byType(BoogiModelView)).move;
+    expect(move(), BoogiMove.idle);
     await tap(tester, '쓰다듬기\n오늘 0/5');
     await top(tester);
-    expect(find.bySemanticsLabel('윙크하는 3D 부기'), findsOneWidget);
-    await tester.drag(find.bySemanticsLabel('윙크하는 3D 부기'), const Offset(80, 0));
+    expect(move(), BoogiMove.wink, reason: 'a pat makes 부기 wink');
+
+    await tester.drag(find.byType(BoogiModelView), const Offset(80, 0));
     await tester.pumpAndSettle();
-    expect(find.bySemanticsLabel('돌아가는 3D 부기'), findsOneWidget);
-    expect(find.text('한 바퀴 돌기'), findsOneWidget);
+    final model = tester.getTopLeft(find.byType(BoogiModelView));
+    await tester.tapAt(model + const Offset(110, 160));
+    await tester.pump();
+    expect(move(), BoogiMove.tickle, reason: 'a poke in the belly tickles');
+    await tester.tapAt(model + const Offset(110, 30));
+    await tester.pump();
+    expect(move(), BoogiMove.wink, reason: 'a second touch on the head');
+
+    await tap(tester, '춤 보기');
+    expect(move(), BoogiMove.dance);
+    await tap(tester, '한 바퀴 돌기');
+    expect(move(), BoogiMove.spin);
   });
 
   testWidgets('the online ranking asks first, then shows my place', (

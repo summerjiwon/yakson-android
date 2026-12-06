@@ -300,12 +300,14 @@ void main() {
       expect(wav.length, 44 + pcm.length);
     });
 
-    test('a renamed model is skipped, a used-up allowance is not', () async {
+    test('a renamed or used-up model is skipped for the next one', () async {
       final asked = <String>[];
+      final prompts = <String>[];
       final engine = BoogiVoice(
         client: MockClient((request) async {
           asked.add(request.url.pathSegments.last);
-          if (asked.length == 1) return http.Response('', 404);
+          prompts.add(request.body);
+          if (asked.length == 1) return http.Response('', 429);
           return http.Response(
             jsonEncode({
               'candidates': [
@@ -335,6 +337,11 @@ void main() {
       ]);
       await engine.aiAudio('또 만나요', settings);
       expect(asked.last, '${geminiSpeechModels[1]}:generateContent');
+      expect(prompts.last, contains('$boogiVoiceStyle 또 만나요'));
+      expect(
+        boogiSpeechPrompt('안녕', model: 'gemini-2.5-flash-preview-tts'),
+        startsWith('Read this aloud in Korean as 부기'),
+      );
 
       final busy = BoogiVoice(
         client: MockClient((_) async => http.Response('', 429)),

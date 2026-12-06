@@ -1832,6 +1832,26 @@ class _HomeState extends State<_Home> {
                     child: Text('부기 목소리', style: type(32, w: FontWeight.w800)),
                   ),
                   CardSurface(
+                    child: SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      minTileHeight: 64,
+                      title: Text(
+                        '녹음한 부기 목소리',
+                        style: type(22, w: FontWeight.w800),
+                      ),
+                      subtitle: Text(
+                        '인사·칭찬·약 안내처럼 자주 하는 말은 미리 녹음한 귀여운 부기 '
+                        '목소리로 들려 드려요. 키도 인터넷도 필요 없어요. 이름·약 이름이 '
+                        '들어간 말은 아래에서 고른 목소리로 말해요.',
+                        style: type(17, c: YaksonColor.secondary),
+                      ),
+                      value: _settings.voicePack,
+                      onChanged: (on) =>
+                          save(_settings.copyWith(voicePack: on)),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  CardSurface(
                     color: YaksonColor.boogiSubtle,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,

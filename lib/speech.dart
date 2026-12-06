@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
@@ -80,18 +81,29 @@ AiVoice aiVoiceByName(String name) => aiVoices.firstWhere(
 );
 
 /// Gemini speech models, tried in order until one answers, so a renamed
-/// model does not silence 부기.
+/// model or one whose free daily allowance is used up does not silence
+/// 부기. The first one also recorded the voice that comes with the app.
 const geminiSpeechModels = [
+  'gemini-3.8-flash-tts',
+  'gemini-3.1-flash-tts-preview',
   'gemini-2.5-flash-preview-tts',
-  'gemini-2.5-flash-tts',
+  'gemini-3.8-flash-lite-tts',
   'gemini-2.5-pro-preview-tts',
 ];
 
+/// How 부기 sounds, as a style tag that newer Gemini voices follow without
+/// reading it out.
+const boogiVoiceStyle =
+    '[cheerful, warm, a little slow and very clear, like a cute young '
+    'seagull talking to a grandparent she loves]';
+
 /// How Gemini is asked to sound like 부기.
-String boogiSpeechPrompt(String text) =>
-    'Read this aloud in Korean as 부기, a cute and cheerful young seagull '
-    'character from Busan. Speak warmly, a little slowly and very clearly, '
-    'as if to a grandparent you love: $text';
+String boogiSpeechPrompt(String text, {String model = ''}) =>
+    model.startsWith('gemini-2.')
+    ? 'Read this aloud in Korean as 부기, a cute and cheerful young seagull '
+          'character from Busan. Speak warmly, a little slowly and very '
+          'clearly, as if to a grandparent you love: $text'
+    : '$boogiVoiceStyle $text';
 
 /// Everything that decides how 부기's words are read aloud.
 class VoiceSettings {
@@ -104,6 +116,7 @@ class VoiceSettings {
     this.ai = false,
     this.aiKey = '',
     this.aiVoice = '',
+    this.pack = true,
   });
 
   final VoiceStyle style;
@@ -121,8 +134,43 @@ class VoiceSettings {
   final String aiKey;
   final String aiVoice;
 
+  /// Plays the recorded 부기 voice ([voicePackVoice]) for lines that come
+  /// with the app.
+  final bool pack;
+
   bool get usesCloud => cloud && cloudKey.trim().isNotEmpty;
   bool get usesAi => ai && aiKey.trim().isNotEmpty;
+
+  /// The recordings are in one Gemini voice, so they are used unless
+  /// another AI or Google Cloud voice was chosen.
+  bool get usesPack =>
+      pack &&
+      !usesCloud &&
+      (!usesAi || aiVoiceByName(aiVoice).name == voicePackVoice);
+}
+
+/// The Gemini voice the recorded lines were made with.
+const voicePackVoice = 'Leda';
+
+Set<String>? _packAssets;
+
+/// The recording of [text] that comes with the app, or null.
+Future<String?> voicePackAsset(String text, {AssetBundle? bundle}) async {
+  final assets = _packAssets ??= await () async {
+    try {
+      final manifest = await AssetManifest.loadFromAssetBundle(
+        bundle ?? rootBundle,
+      );
+      return {
+        for (final asset in manifest.listAssets())
+          if (asset.startsWith('assets/voice/')) asset,
+      };
+    } on Object {
+      return <String>{};
+    }
+  }();
+  final asset = 'assets/voice/${stableHash(text.trim())}.m4a';
+  return assets.contains(asset) ? asset : null;
 }
 
 /// Scores a phone voice: natural, premium and high-quality voices first.
@@ -219,6 +267,17 @@ class BoogiVoice {
 
   /// Speaks [text] and returns once it has been read out.
   Future<void> say(String text, VoiceSettings settings) async {
+    if (settings.usesPack) {
+      final asset = await voicePackAsset(text);
+      if (asset != null) {
+        try {
+          await _playAsset(asset);
+          return;
+        } on Object {
+          // Falls back to the voices below.
+        }
+      }
+    }
     final paused = _aiPausedUntil;
     if (settings.usesAi && (paused == null || DateTime.now().isAfter(paused))) {
       try {
@@ -282,9 +341,12 @@ class BoogiVoice {
         }
         return audio;
       } on SpeechHttpError catch (error) {
-        last = error;
-        // A missing or renamed model: try the next one.
-        if (error.status != 404 && error.status != 400) rethrow;
+        // A missing or renamed model, or one whose daily allowance is used
+        // up: try the next one, and say "busy" if every one was.
+        if (error.status != 404 && error.status != 400 && error.status != 429) {
+          rethrow;
+        }
+        if (last is! SpeechHttpError || last.status != 429) last = error;
       }
     }
     throw last ?? const SpeechHttpError(404);
@@ -319,6 +381,16 @@ class BoogiVoice {
     await tts.setSpeechRate(settings.style.rate);
     await tts.stop();
     await tts.speak(text);
+  }
+
+  Future<void> _playAsset(String asset) async {
+    final player = _player ??= AudioPlayer();
+    await player.stop();
+    final done = player.onPlayerComplete.first;
+    await player.play(
+      AssetSource(asset.replaceFirst('assets/', ''), mimeType: 'audio/mp4'),
+    );
+    await done.timeout(const Duration(seconds: 30), onTimeout: () {});
   }
 
   Future<void> _play(Uint8List audio, {bool wav = false}) async {
@@ -420,7 +492,7 @@ Future<Uint8List> geminiSpeech(
           'contents': [
             {
               'parts': [
-                {'text': boogiSpeechPrompt(text)},
+                {'text': boogiSpeechPrompt(text, model: model)},
               ],
             },
           ],

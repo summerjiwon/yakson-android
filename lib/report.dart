@@ -30,6 +30,7 @@ class AppSettings {
     this.district = '',
     this.voiceAi = true,
     this.aiVoice = '',
+    this.voicePack = true,
   });
 
   /// The family's own Google AI Studio (Gemini) API key, kept only on this
@@ -64,6 +65,9 @@ class AppSettings {
   final bool voiceAi;
   final String aiVoice;
 
+  /// Plays the recorded 부기 voice for lines that come with the app.
+  final bool voicePack;
+
   /// 부기 tells today's weather in [district], read from Open-Meteo.
   final bool weather;
 
@@ -87,6 +91,7 @@ class AppSettings {
     ai: voiceAi,
     aiKey: key,
     aiVoice: aiVoice,
+    pack: voicePack,
   );
 
   String get model =>
@@ -108,6 +113,7 @@ class AppSettings {
     String? district,
     bool? voiceAi,
     String? aiVoice,
+    bool? voicePack,
   }) => AppSettings(
     aiKey: aiKey ?? this.aiKey,
     aiModel: aiModel ?? this.aiModel,
@@ -124,6 +130,7 @@ class AppSettings {
     district: district ?? this.district,
     voiceAi: voiceAi ?? this.voiceAi,
     aiVoice: aiVoice ?? this.aiVoice,
+    voicePack: voicePack ?? this.voicePack,
   );
 
   /// Gives the phone a participant code the first time it is needed.
@@ -156,6 +163,7 @@ class AppSettings {
       district: json['district'] as String? ?? '',
       voiceAi: json['voiceAi'] as bool? ?? true,
       aiVoice: json['aiVoice'] as String? ?? '',
+      voicePack: json['voicePack'] as bool? ?? true,
     );
   }
 
@@ -175,6 +183,7 @@ class AppSettings {
     'district': district,
     'voiceAi': voiceAi,
     'aiVoice': aiVoice,
+    'voicePack': voicePack,
   };
 }
 

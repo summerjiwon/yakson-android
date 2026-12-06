@@ -36,8 +36,8 @@ flutter:
     - assets/figma/
     - assets/boogi/
     - assets/boogi/dress/
-    - assets/boogi3d/
     - assets/scenes/
+    - assets/voice/
   fonts:
     - family: Inter
       fonts:
