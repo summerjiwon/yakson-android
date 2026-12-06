@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -674,25 +675,61 @@ void main() {
     await open(tester);
     Finder picture(String file) =>
         find.image(AssetImage('assets/boogi/$file.png'));
-    expect(picture('outfit_9'), findsOneWidget);
     final boogi = find.bySemanticsLabel(RegExp('^부기. 옆으로'));
+    // The picture of 부기 on the stage.
+    String shown() {
+      final names = [
+        for (final image in tester.widgetList<Image>(
+          find.descendant(of: boogi, matching: find.byType(Image)),
+        ))
+          if (image.image case AssetImage(
+            :final assetName,
+          ) when assetName.startsWith('assets/boogi/'))
+            assetName.substring(13),
+      ];
+      expect(names, hasLength(1));
+      return names.single;
+    }
+
+    final dressed = RegExp(r'^(outfit_9|dress/hanbok_\w+)\.png$');
+    expect(shown(), matches(dressed));
+    await tester.pumpAndSettle();
+    // Pictures decode outside the test clock.
+    await tester.runAsync(() async {
+      for (final file in Directory('assets/boogi/dress').listSync()) {
+        final name = file.uri.pathSegments.last;
+        if (!name.startsWith('hanbok_')) continue;
+        await precacheImage(
+          AssetImage('assets/boogi/dress/$name'),
+          tester.element(boogi),
+        );
+      }
+      await precacheImage(
+        const AssetImage('assets/boogi/outfit_9.png'),
+        tester.element(boogi),
+      );
+    });
+    await tester.pumpAndSettle();
     final body = tester.getCenter(boogi);
     for (var i = 0; i < 3; i++) {
       await tester.tapAt(body);
       await tester.pump(const Duration(milliseconds: 100));
+      expect(shown(), matches(dressed));
     }
     await tester.pumpAndSettle();
     expect(find.text('히히히, 간지러워요!'), findsOneWidget);
-    expect(picture('outfit_9'), findsOneWidget);
+    expect(shown(), matches(dressed));
     for (final pose in ['cheer', 'proud', 'good', 'base']) {
       expect(picture(pose), findsNothing, reason: pose);
     }
 
-    await tester.tapAt(tester.getTopLeft(boogi).translate(80, 20));
-    await tester.pumpAndSettle();
+    await tester.tapAt(tester.getTopLeft(boogi).translate(80, 50));
+    await tester.pump(const Duration(milliseconds: 300));
     expect(find.text('네…? 부르셨어요?'), findsOneWidget);
-    expect(picture('outfit_9'), findsOneWidget);
+    expect(shown(), 'dress/hanbok_confused.png');
+    await tester.pumpAndSettle();
     expect(picture('confused'), findsNothing);
+    expect(shown(), matches(dressed));
   });
 
   testWidgets('saying "부기야" on the home screen works without a touch', (

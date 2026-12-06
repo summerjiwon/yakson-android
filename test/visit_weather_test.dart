@@ -1,9 +1,11 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:yakson_care/boogi.dart';
 import 'package:yakson_care/dose.dart';
 import 'package:yakson_care/reminders.dart';
 import 'package:yakson_care/report.dart';
@@ -380,6 +382,33 @@ void main() {
       );
       expect(off.voice.usesAi, isFalse);
       expect(off.aiVoice, 'Puck');
+    });
+
+    test('a person\'s own AI key comes before the built-in one', () {
+      final own = AppSettings.fromJson({'aiKey': ' mine ', 'participant': ''});
+      expect(own.key, 'mine');
+      expect(own.voice.aiKey, 'mine');
+      expect(own.usesBuiltInKey, isFalse);
+      // Tests are built without GEMINI_KEY, so no key is built in.
+      final fresh = AppSettings.fromJson({'aiKey': '', 'participant': ''});
+      expect(fresh.key, builtInAiKey);
+      expect(fresh.hasAi, builtInAiKey.isNotEmpty);
+    });
+
+    test('every dressed picture is an outfit in a pose 부기 has', () {
+      final files = Directory('assets/boogi/dress')
+          .listSync()
+          .map((file) => file.uri.pathSegments.last)
+          .where((name) => name.endsWith('.png'))
+          .toList();
+      expect(files, isNotEmpty);
+      final ids = {for (final outfit in outfits) outfit.id};
+      for (final name in files) {
+        final cut = name.indexOf('_');
+        expect(ids, contains(name.substring(0, cut)), reason: name);
+        final pose = name.substring(cut + 1);
+        expect(File('assets/boogi/$pose').existsSync(), isTrue, reason: name);
+      }
     });
   });
 }

@@ -35,6 +35,7 @@ flutter:
   assets:
     - assets/figma/
     - assets/boogi/
+    - assets/boogi/dress/
     - assets/boogi3d/
     - assets/scenes/
   fonts:

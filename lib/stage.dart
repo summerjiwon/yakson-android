@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'boogi.dart';
 import 'boogi_ui.dart';
@@ -84,6 +85,10 @@ const _poseScale = {
   'hero': .88,
   'teacher': .9,
 };
+
+/// Pictures in assets/boogi/dress/ have room above (for hats) and at the
+/// sides: 20% of the pose's height on top and 10% of its width each side.
+const _dressPadTop = .2;
 
 /// Things 부기 says on its own when nothing else is going on.
 const _idleLines = [
@@ -255,13 +260,51 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   /// picture and shows feelings with motion, effects and words instead.
   bool get _dressed => widget.boogi.outfit != 'base';
 
-  /// The picture on screen for the current pose.
-  String get _picture =>
-      _dressed ? outfitById(widget.boogi.outfit).file : _pose;
+  /// Poses that have a picture of 부기 in the outfit, named like
+  /// `hanbok_cheer`, found in assets/boogi/dress/.
+  Set<String> _dressPoses = const {};
+
+  Future<void> _findDressPoses() async {
+    try {
+      final manifest = await AssetManifest.loadFromAssetBundle(rootBundle);
+      final found = {
+        for (final asset in manifest.listAssets())
+          if (asset.startsWith('assets/boogi/dress/') && asset.endsWith('.png'))
+            asset.substring(19, asset.length - 4),
+      };
+      if (mounted && found.isNotEmpty) {
+        setState(() => _dressPoses = found);
+        _precacheDress();
+      }
+    } on Object {
+      // Without them a dressed 부기 shows feelings with motion.
+    }
+  }
+
+  /// Loads the current outfit's poses ahead, so they show without a gap.
+  void _precacheDress() {
+    final outfit = widget.boogi.outfit;
+    for (final name in _dressPoses) {
+      if (name.startsWith('${outfit}_')) {
+        unawaited(precacheImage(AssetImage(_asset('dress/$name')), context));
+      }
+    }
+  }
+
+  bool _hasDress(String pose) =>
+      _dressPoses.contains('${widget.boogi.outfit}_$pose');
+
+  /// The picture on screen for the current pose: the outfit's own drawing
+  /// of the pose when there is one, otherwise the outfit picture.
+  String get _picture {
+    if (!_dressed) return _pose;
+    if (_hasDress(_pose)) return 'dress/${widget.boogi.outfit}_$_pose';
+    return outfitById(widget.boogi.outfit).file;
+  }
 
   /// What a pose means, shown on a dressed 부기 without changing the picture.
   void _mood(String pose) {
-    if (!_dressed || _reduce) return;
+    if (!_dressed || _reduce || _hasDress(pose)) return;
     final head = _head.translate(36, -10);
     switch (pose) {
       case 'confused':
@@ -309,6 +352,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   void initState() {
     super.initState();
     _pose = _poseFor(widget.line.art);
+    unawaited(_findDressPoses());
   }
 
   @override
@@ -350,6 +394,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(BoogiStage old) {
     super.didUpdateWidget(old);
+    if (old.boogi.outfit != widget.boogi.outfit) _precacheDress();
     if (old.line.text != widget.line.text) {
       _hold?.cancel();
       _busy = false;
@@ -459,7 +504,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       return;
     }
     _busy = true;
-    if (_dressed) {
+    if (_dressed && !_hasDress('hello')) {
       await _sway(2);
       if (mounted) setState(() => _busy = false);
       return;
@@ -553,9 +598,14 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   /// Where the top of 부기's picture is, in the ground area.
   double get _figureTop => _groundHeight * .97 - 18 - _figure * _scale;
 
+  /// The empty room above 부기 in a dressed picture, in pixels.
+  double get _roomAbove =>
+      _picture.startsWith('dress/') ? _figure * _scale * _dressPadTop : 0;
+
   Offset get _head => Offset(_width / 2 + _x, _figureTop + _figure * .1);
 
-  Offset _on(Offset local) => Offset(_width / 2 + _x, _figureTop + local.dy);
+  Offset _on(Offset local) =>
+      Offset(_width / 2 + _x, _figureTop + local.dy - _roomAbove);
 
   /// Wakes a dozing 부기. Returns true when the touch only woke it.
   bool _touched() {
@@ -570,7 +620,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
 
   void _onTap(TapUpDetails details, Offset at) {
     if (_touched()) return;
-    final y = details.localPosition.dy / _figure;
+    final y = (details.localPosition.dy - _roomAbove) / _figure;
     final zone = y < .36
         ? 'head'
         : y > .84
@@ -1110,8 +1160,10 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       _width = box.maxWidth;
       _groundHeight = box.maxHeight;
       _figure = math.max(120, box.maxHeight * .9);
-      final scale = _scale =
-          _poseScale[_picture] ?? (_picture.startsWith('outfit_') ? .85 : .82);
+      final picture = _picture;
+      final scale = _scale = picture.startsWith('dress/')
+          ? _poseScale[_pose] ?? .82
+          : _poseScale[picture] ?? (picture.startsWith('outfit_') ? .85 : .82);
       return Stack(
         clipBehavior: Clip.none,
         children: [
@@ -1267,7 +1319,10 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   };
 
   Widget _figureWidget(double scale) {
-    final height = _figure * scale;
+    final height =
+        _figure *
+        scale *
+        (_picture.startsWith('dress/') ? 1 + _dressPadTop : 1);
     final hop = _hop.value;
     final rise = hop < .45
         ? math.sin(hop / .45 * math.pi / 2)
@@ -1292,7 +1347,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
           bottom: 0,
           child: IgnorePointer(
             child: CustomPaint(
-              size: Size(height * .6 * shadowScale, 22),
+              size: Size(_figure * scale * .6 * shadowScale, 22),
               painter: const _ShadowPainter(),
             ),
           ),

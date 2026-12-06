@@ -9,6 +9,10 @@ import 'interactions.dart';
 import 'speech.dart';
 
 /// Settings that are not part of 부기 or the medicine book.
+/// A Gemini key put in when the app is built, never kept in the code:
+/// flutter build apk --dart-define=GEMINI_KEY=...
+const builtInAiKey = String.fromEnvironment('GEMINI_KEY');
+
 class AppSettings {
   const AppSettings({
     this.aiKey = '',
@@ -66,7 +70,13 @@ class AppSettings {
   /// The Busan district the person lives in, for the weather.
   final String district;
 
-  bool get hasAi => aiKey.trim().isNotEmpty;
+  /// The person's own key, or else the one built into this copy of the app.
+  String get key => aiKey.trim().isNotEmpty ? aiKey.trim() : builtInAiKey;
+
+  bool get hasAi => key.isNotEmpty;
+
+  /// True when 부기 AI works with the key built into the app.
+  bool get usesBuiltInKey => aiKey.trim().isEmpty && builtInAiKey.isNotEmpty;
 
   VoiceSettings get voice => VoiceSettings(
     style: VoiceStyle.byName(voiceStyle),
@@ -75,7 +85,7 @@ class AppSettings {
     cloudKey: cloudKey,
     cloudVoice: cloudVoice,
     ai: voiceAi,
-    aiKey: aiKey,
+    aiKey: key,
     aiVoice: aiVoice,
   );
 

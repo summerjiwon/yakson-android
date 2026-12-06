@@ -2,10 +2,12 @@ import 'dart:math';
 
 import 'dose.dart';
 
-/// Artwork of 부산시 소통캐릭터 부기, used unchanged under 공공누리 제4유형.
+/// Artwork of 부산시 소통캐릭터 부기 under 공공누리 제4유형. Only the dressed
+/// poses in assets/boogi/dress/ combine an outfit picture with a pose.
 const boogiCopyright =
     '부기 캐릭터 ©2021. Busan Metropolitan City All Rights Reserved.\n'
-    '공공누리 제4유형(출처표시·상업적 이용금지·변경금지)에 따라 원본 그대로 사용했어요.';
+    '공공누리 제4유형(출처표시·상업적 이용금지·변경금지)에 따라 원본 그대로 사용했어요. '
+    '옷 입은 동작 그림만 원본 옷 그림과 동작 그림을 합쳤어요.';
 
 enum BoogiArt {
   base('base'),

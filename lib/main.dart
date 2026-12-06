@@ -1182,11 +1182,7 @@ class _HomeState extends State<_Home> {
   DeviceListener? _device;
 
   BoogiAi? get _ai => _settings.hasAi
-      ? BoogiAi(
-          _settings.aiKey.trim(),
-          model: _settings.model,
-          client: widget.aiClient,
-        )
+      ? BoogiAi(_settings.key, model: _settings.model, client: widget.aiClient)
       : null;
 
   /// "부기야" button: hears one request and acts on it.
@@ -2568,7 +2564,7 @@ class _HomeState extends State<_Home> {
             const SizedBox(height: 6),
             Text(
               _settings.hasAi
-                  ? '연결됨 (${_settings.model}) · 자유 대화, 처방전 사진 읽기, 약 확인을 쓸 수 있어요.'
+                  ? '${_settings.usesBuiltInKey ? '앱에 들어 있는 키로 ' : ''}연결됨 (${_settings.model}) · 자유 대화, 처방전 사진 읽기, 약 확인, AI 목소리를 쓸 수 있어요.'
                   : 'Google AI Studio의 무료 Gemini API 키를 넣으면 자유 대화, 처방전 사진 읽기, 약 확인을 쓸 수 있어요.',
               style: type(18, c: YaksonColor.secondary),
             ),
@@ -2588,7 +2584,7 @@ class _HomeState extends State<_Home> {
               foreground: YaksonColor.brandStrong,
               onPressed: onAiKey,
             ),
-            if (_settings.hasAi) ...[
+            if (_settings.aiKey.trim().isNotEmpty) ...[
               const SizedBox(height: 8),
               YaksonButton(
                 'AI 키 지우기',
