@@ -634,6 +634,8 @@ class _HomeState extends State<_Home> {
               .toList();
     final nextLabel = next == null
         ? null
+        : due.isNotEmpty
+        ? '지금 드실 약 ${clockText(next.due)}'
         : calendarDay(next.due) == calendarDay(now)
         ? '다음 약 ${clockText(next.due)}'
         : '다음 약 내일 ${clockText(next.due)}';

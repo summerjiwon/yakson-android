@@ -581,7 +581,7 @@ void main() {
     final prefs = await oneMedicine();
     await prefs.writeBoogi(const BoogiState(coins: 15));
     await open(tester);
-    expect(find.text('다음 약 오전 8:30'), findsOneWidget);
+    expect(find.text('지금 드실 약 오전 8:30'), findsOneWidget);
     expect(find.text('약 먹었어요'), findsOneWidget);
     expect(find.textContaining('혈압약 드실 시간이에요'), findsOneWidget);
 
