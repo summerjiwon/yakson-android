@@ -30,6 +30,7 @@ class SeniorHome extends StatelessWidget {
     this.refills = const [],
     this.stage,
     this.controller,
+    this.onScan,
   });
 
   final DateTime now;
@@ -53,6 +54,9 @@ class SeniorHome extends StatelessWidget {
   /// doses that are due, so the list leaves those out.
   final Widget? stage;
   final ScrollController? controller;
+
+  /// Registers medicines from a photo of a medicine bag or prescription.
+  final VoidCallback? onScan;
 
   @override
   Widget build(BuildContext context) {
@@ -148,6 +152,18 @@ class SeniorHome extends StatelessWidget {
           ),
         ),
       ),
+      if (onScan case final VoidCallback scan) ...[
+        const SizedBox(height: 12),
+        YaksonButton(
+          '약 봉지·처방전 찍어서 등록',
+          subtitle: '부기 AI가 약 이름과 먹는 시간을 읽어요',
+          minHeight: 64,
+          size: 19,
+          background: YaksonColor.boogiSubtle,
+          foreground: YaksonColor.boogiText,
+          onPressed: scan,
+        ),
+      ],
       const SizedBox(height: 12),
       LayoutBuilder(
         builder: (context, limits) {

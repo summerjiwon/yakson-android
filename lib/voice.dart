@@ -20,6 +20,7 @@ enum VoiceCommand {
   walk,
   attend,
   feed,
+  scan,
   chat,
 }
 
@@ -51,7 +52,23 @@ VoiceCommand parseVoice(String heard) {
   if (has(['걸었', '산책', '운동했'])) return VoiceCommand.walk;
   if (has(['출석'])) return VoiceCommand.attend;
   if (has(['밥줄', '밥먹자', '배고프', '밥줘'])) return VoiceCommand.feed;
+  if (has(['약봉지', '약봉투', '처방전', '사진찍', '찍어줘', '찍을래', '카메라'])) {
+    return VoiceCommand.scan;
+  }
   return VoiceCommand.chat;
+}
+
+/// What was said after "부기야", or null when 부기 was not called.
+/// Speech recognizers also write the name as 북이야, 부귀야 or 뿌기야.
+String? afterWakeWord(String heard) {
+  final call = RegExp(
+    r'(부\s*기|북\s*이|부\s*귀|뿌\s*기)\s*(야|아|씨|님)?',
+  ).firstMatch(heard);
+  if (call == null || call.start > 6) return null;
+  return heard
+      .substring(call.end)
+      .replaceFirst(RegExp(r'^[\s,.!?~]+'), '')
+      .trim();
 }
 
 /// Uses the phone's speech recognizer in Korean.
@@ -103,4 +120,11 @@ class DeviceListener {
   }
 
   Future<void> stop() => _speech.stop();
+}
+
+/// 은 after a final consonant, 는 after a vowel.
+String topicMarker(String word) {
+  if (word.isEmpty) return '는';
+  final code = word.codeUnitAt(word.length - 1) - 0xAC00;
+  return code >= 0 && code < 11172 && code % 28 != 0 ? '은' : '는';
 }

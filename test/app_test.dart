@@ -638,6 +638,69 @@ void main() {
     expect(find.text('어르신 화면'), findsOneWidget);
   });
 
+  testWidgets('saying "부기야" on the home screen works without a touch', (
+    tester,
+  ) async {
+    final prefs = await oneMedicine();
+    await prefs.writeBoogi(const BoogiState(ear: true));
+    heard
+      ..add('오늘 날씨 좋다')
+      ..add('부기야 물 한 잔 마셨어');
+    await open(tester);
+    expect(find.text('"부기야" 하고 불러 보세요'), findsOneWidget);
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+    }
+    expect(heard, isEmpty);
+    final saved = await prefs.read();
+    expect(saved.health.on(now).water, 1, reason: 'only the call to 부기 acts');
+    expect(spoken.last, contains('물 한 잔 기록했어요'));
+
+    heard.add('부기야');
+    heard.add('약 먹었어');
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(spoken, contains('네! 말씀하세요.'));
+    expect(
+      (await prefs.read()).book.onDay(now).single.status(now),
+      DoseStatus.taken,
+    );
+  });
+
+  testWidgets('the stage keeps time, changes place and offers the camera', (
+    tester,
+  ) async {
+    await open(tester, clock: () => DateTime(2026, 12, 2, 18, 5));
+    expect(find.text('오후 6:05'), findsOneWidget);
+    expect(find.textContaining('12월 2일 수요일 · 저녁 노을'), findsOneWidget);
+    expect(find.text('약 봉지 찍어서 등록'), findsOneWidget);
+
+    await tap(tester, '남포동 골목');
+    expect(find.text('전포 카페거리'), findsOneWidget);
+    expect((await YaksonPreferences().read()).boogi.scene, 1);
+
+    await tap(tester, '약 봉지 찍어서 등록');
+    expect(find.text('약 봉지·처방전 사진 읽기는 AI 키가 필요해요'), findsOneWidget);
+    await tap(tester, '확인');
+
+    heard.add('부기야 약 봉지 찍어줘');
+    await tap(tester, '부기야');
+    expect(find.text('약 봉지·처방전 사진 읽기는 AI 키가 필요해요'), findsOneWidget);
+  });
+
+  testWidgets('choose how 부기 sounds and hear it right away', (tester) async {
+    await open(tester);
+    await tap(tester, '내 약통');
+    await tap(tester, '설정');
+    await tap(tester, '부기 목소리 고르기\n귀여운 부기');
+    await tap(tester, '차분하게');
+    expect((await YaksonPreferences().read()).settings.voiceStyle, 'calm');
+    expect(spoken.last, contains('저는 부기예요'));
+    expect(find.text('Google Cloud 키 넣기'), findsOneWidget);
+    expect(find.text('아기 갈매기 (높은 목소리)'), findsNothing);
+  });
+
   testWidgets('every tab lays out with large text on a small screen', (
     tester,
   ) async {
@@ -817,8 +880,8 @@ void main() {
   ) async {
     await open(tester);
     await tap(tester, '내 약통');
-    await tap(tester, '처방전 사진으로 등록\n부기 AI가 약 이름과 시간을 읽어요');
-    expect(find.text('처방전 사진 읽기은 AI 키가 필요해요'), findsOneWidget);
+    await tap(tester, '처방전 사진으로 등록\n약 봉지나 처방전을 찍으면 부기 AI가 읽어요');
+    expect(find.text('약 봉지·처방전 사진 읽기는 AI 키가 필요해요'), findsOneWidget);
     expect(requests, isEmpty);
   });
 
@@ -847,7 +910,7 @@ void main() {
     );
     await open(tester);
     await tap(tester, '내 약통');
-    await tap(tester, '처방전 사진으로 등록\n부기 AI가 약 이름과 시간을 읽어요');
+    await tap(tester, '처방전 사진으로 등록\n약 봉지나 처방전을 찍으면 부기 AI가 읽어요');
     await tap(tester, '사진 찍기');
     expect(find.text('읽은 약 확인'), findsOneWidget);
     expect(find.text('와파린정 2mg'), findsOneWidget);

@@ -6,6 +6,7 @@ import 'boogi.dart';
 import 'dose.dart';
 import 'health.dart';
 import 'interactions.dart';
+import 'speech.dart';
 
 /// Settings that are not part of 부기 or the medicine book.
 class AppSettings {
@@ -16,6 +17,11 @@ class AppSettings {
     this.nickname = '',
     this.ranking = false,
     this.rankSecret = '',
+    this.voiceStyle = 'cute',
+    this.deviceVoice = '',
+    this.voiceCloud = false,
+    this.cloudKey = '',
+    this.cloudVoice = '',
   });
 
   /// The family's own Google AI Studio (Gemini) API key, kept only on this
@@ -38,7 +44,23 @@ class AppSettings {
   /// in reports.
   final String rankSecret;
 
+  /// How 부기 sounds: a style for the phone's voice, and optionally a
+  /// Google Cloud voice with the family's own key, kept only on this phone.
+  final String voiceStyle;
+  final String deviceVoice;
+  final bool voiceCloud;
+  final String cloudKey;
+  final String cloudVoice;
+
   bool get hasAi => aiKey.trim().isNotEmpty;
+
+  VoiceSettings get voice => VoiceSettings(
+    style: VoiceStyle.byName(voiceStyle),
+    deviceVoice: deviceVoice,
+    cloud: voiceCloud,
+    cloudKey: cloudKey,
+    cloudVoice: cloudVoice,
+  );
 
   String get model =>
       aiModel.trim().isEmpty ? BoogiAi.defaultModel : aiModel.trim();
@@ -50,6 +72,11 @@ class AppSettings {
     String? nickname,
     bool? ranking,
     String? rankSecret,
+    String? voiceStyle,
+    String? deviceVoice,
+    bool? voiceCloud,
+    String? cloudKey,
+    String? cloudVoice,
   }) => AppSettings(
     aiKey: aiKey ?? this.aiKey,
     aiModel: aiModel ?? this.aiModel,
@@ -57,6 +84,11 @@ class AppSettings {
     nickname: nickname ?? this.nickname,
     ranking: ranking ?? this.ranking,
     rankSecret: rankSecret ?? this.rankSecret,
+    voiceStyle: voiceStyle ?? this.voiceStyle,
+    deviceVoice: deviceVoice ?? this.deviceVoice,
+    voiceCloud: voiceCloud ?? this.voiceCloud,
+    cloudKey: cloudKey ?? this.cloudKey,
+    cloudVoice: cloudVoice ?? this.cloudVoice,
   );
 
   /// Gives the phone a participant code the first time it is needed.
@@ -80,6 +112,11 @@ class AppSettings {
       nickname: json['nickname'] as String? ?? '',
       ranking: json['ranking'] as bool? ?? false,
       rankSecret: json['rankSecret'] as String? ?? '',
+      voiceStyle: json['voiceStyle'] as String? ?? 'cute',
+      deviceVoice: json['deviceVoice'] as String? ?? '',
+      voiceCloud: json['voiceCloud'] as bool? ?? false,
+      cloudKey: json['cloudKey'] as String? ?? '',
+      cloudVoice: json['cloudVoice'] as String? ?? '',
     );
   }
 
@@ -90,6 +127,11 @@ class AppSettings {
     'nickname': nickname,
     'ranking': ranking,
     'rankSecret': rankSecret,
+    'voiceStyle': voiceStyle,
+    'deviceVoice': deviceVoice,
+    'voiceCloud': voiceCloud,
+    'cloudKey': cloudKey,
+    'cloudVoice': cloudVoice,
   };
 }
 

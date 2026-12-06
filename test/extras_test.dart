@@ -14,6 +14,7 @@ import 'package:yakson_care/interactions.dart';
 import 'package:yakson_care/ranking.dart';
 import 'package:yakson_care/reminders.dart';
 import 'package:yakson_care/report.dart';
+import 'package:yakson_care/speech.dart';
 import 'package:yakson_care/voice.dart';
 
 MedicineDraft draft(String name, List<int> minutes, {DateTime? refill}) => (
@@ -394,5 +395,80 @@ void main() {
     expect((report['boogi']! as Map)['weekPoints'], 10);
     expect((report['daily']! as List).last['points'], 10);
     expect(reportText(report), contains('"format": "boogi-report-v1"'));
+  });
+
+  test('"부기야" is found even when written another way', () {
+    expect(afterWakeWord('부기야 약 먹었어'), '약 먹었어');
+    expect(afterWakeWord('북이야, 다음 약 뭐야?'), '다음 약 뭐야?');
+    expect(afterWakeWord('어 부귀야'), '');
+    expect(afterWakeWord('오늘 날씨 좋다'), isNull);
+    expect(afterWakeWord('어제 텔레비전에서 부기 봤어'), isNull);
+    expect(parseVoice('약 봉지 찍어 줘'), VoiceCommand.scan);
+    expect(topicMarker('처방전 사진 읽기'), '는');
+    expect(topicMarker('부기 AI 대화'), '는');
+    expect(topicMarker('약 확인'), '은');
+  });
+
+  test('Google Cloud voices ask for pitch only where it works', () async {
+    final sent = <Map<String, dynamic>>[];
+    final client = MockClient((request) async {
+      expect(request.headers['X-Goog-Api-Key'], 'cloud-key');
+      sent.add(jsonDecode(request.body) as Map<String, dynamic>);
+      return http.Response(
+        jsonEncode({
+          'audioContent': base64Encode([1, 2, 3]),
+        }),
+        200,
+      );
+    });
+    final audio = await synthesize(
+      client,
+      key: 'cloud-key',
+      voice: cloudVoiceByName('ko-KR-Wavenet-A'),
+      text: '안녕하세요',
+    );
+    expect(audio, [1, 2, 3]);
+    expect(sent.single['voice'], {
+      'languageCode': 'ko-KR',
+      'name': 'ko-KR-Wavenet-A',
+    });
+    expect(sent.single['audioConfig']['pitch'], 5);
+    await synthesize(
+      client,
+      key: 'cloud-key',
+      voice: cloudVoiceByName('ko-KR-Chirp3-HD-Leda'),
+      text: '안녕하세요',
+    );
+    expect((sent.last['audioConfig'] as Map).containsKey('pitch'), isFalse);
+    await expectLater(
+      synthesize(
+        MockClient((_) async => http.Response('{}', 403)),
+        key: 'bad',
+        voice: cloudVoices.first,
+        text: '안녕',
+      ),
+      throwsA(anything),
+    );
+    expect(stableHash('부기'), stableHash('부기'));
+    expect(stableHash('부기'), isNot(stableHash('부기야')));
+    expect(stableHash(''), 'cbf29ce484222325');
+  });
+
+  test('voice settings stay on the phone and out of reports', () {
+    const settings = AppSettings(
+      participant: 'BG-TEST01',
+      voiceStyle: 'clear',
+      voiceCloud: true,
+      cloudKey: 'cloud-secret',
+      cloudVoice: 'ko-KR-Neural2-A',
+    );
+    final again = AppSettings.fromJson(settings.toJson());
+    expect(again.voice.style, VoiceStyle.clear);
+    expect(again.voice.usesCloud, isTrue);
+    expect(again.cloudVoice, 'ko-KR-Neural2-A');
+    expect(
+      AppSettings.fromJson({'aiKey': '', 'participant': ''}).voice.style,
+      VoiceStyle.cute,
+    );
   });
 }

@@ -96,6 +96,8 @@ class BoogiState {
     this.rewarded = const {},
     this.call = true,
     this.wake = false,
+    this.ear = false,
+    this.scene = 0,
     this.view3d = true,
     this.points = 0,
     this.earned = const {},
@@ -128,6 +130,13 @@ class BoogiState {
   /// Starts listening for "부기야" requests as soon as the app opens, so
   /// "시리야/헤이 구글, 부기 열어 줘" works hands-free.
   final bool wake;
+
+  /// Keeps listening while the home screen is open, and answers when
+  /// someone says "부기야".
+  final bool ear;
+
+  /// The place 부기 stands in on the home stage.
+  final int scene;
 
   /// Shows 3D 부기 in the room; otherwise the drawn 부기 in its outfit.
   final bool view3d;
@@ -179,6 +188,8 @@ class BoogiState {
     Set<String>? rewarded,
     bool? call,
     bool? wake,
+    bool? ear,
+    int? scene,
     bool? view3d,
     int? points,
     Map<String, int>? earned,
@@ -195,6 +206,8 @@ class BoogiState {
     rewarded: rewarded ?? this.rewarded,
     call: call ?? this.call,
     wake: wake ?? this.wake,
+    ear: ear ?? this.ear,
+    scene: scene ?? this.scene,
     view3d: view3d ?? this.view3d,
     points: points ?? this.points,
     earned: earned ?? this.earned,
@@ -300,6 +313,8 @@ class BoogiState {
       rewarded: (json['rewarded'] as List<dynamic>).cast<String>().toSet(),
       call: json['call'] as bool? ?? true,
       wake: json['wake'] as bool? ?? false,
+      ear: json['ear'] as bool? ?? false,
+      scene: max(0, json['scene'] as int? ?? 0),
       view3d: json['view3d'] as bool? ?? true,
       points: max(0, json['points'] as int? ?? 0),
       earned: {
@@ -323,6 +338,8 @@ class BoogiState {
     'rewarded': rewarded.toList(),
     'call': call,
     'wake': wake,
+    'ear': ear,
+    'scene': scene,
     'view3d': view3d,
     'points': points,
     'earned': earned,

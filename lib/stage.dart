@@ -6,15 +6,27 @@ import 'package:flutter/material.dart';
 
 import 'boogi.dart';
 import 'boogi_ui.dart';
+import 'dose.dart';
 import 'tokens.dart';
 
 /// A place 부기 can stand in: a background cut, unchanged, from 부산시's
 /// 「부기 구군 응용동작」.
 class StageScene {
-  const StageScene(this.file, this.name);
+  const StageScene(
+    this.file,
+    this.name, {
+    this.align = Alignment.bottomLeft,
+    this.night = false,
+  });
 
   final String file;
   final String name;
+
+  /// Which part of the picture stays on screen on a tall phone.
+  final Alignment align;
+
+  /// The picture is already a night scene, so no night sky goes over it.
+  final bool night;
 
   String get asset => 'assets/scenes/$file.webp';
 }
@@ -23,7 +35,38 @@ const stageScenes = [
   StageScene('nampo', '남포동 골목'),
   StageScene('jeonpo', '전포 카페거리'),
   StageScene('songdo', '송도 바다'),
+  StageScene('gijang', '기장 바닷가 성당', align: Alignment.bottomCenter),
+  StageScene('yeongdo', '영도 바다 열차', align: Alignment.bottomCenter),
+  StageScene('buk', '구포 국수', align: Alignment.bottomCenter),
+  StageScene('geumjeong', '금정산성', align: Alignment.bottomCenter),
+  StageScene('dongnae', '동래 옛길', align: Alignment.bottomCenter),
+  StageScene('yeonje', '연제 운동장', align: Alignment.bottomCenter),
+  StageScene('donggu', '동구 바다 노을', align: Alignment.bottomCenter),
+  StageScene('saha', '다대포 분수', align: Alignment.bottomCenter, night: true),
 ];
+
+/// The sky at this hour: a tint over the picture, and whether stars show.
+enum SkyPhase {
+  dawn('새벽', [Color(0x66FFB38A), Color(0x22FFD6A5), Color(0x00000000)]),
+  day('낮', [Color(0x00000000), Color(0x00000000), Color(0x00000000)]),
+  evening('저녁 노을', [Color(0x88FF7A45), Color(0x55FF9E7A), Color(0x00000000)]),
+  night('밤', [Color(0xCC0B1846), Color(0x882B1B4F), Color(0x00000000)]);
+
+  const SkyPhase(this.label, this.colors);
+
+  final String label;
+  final List<Color> colors;
+
+  static SkyPhase at(DateTime time) {
+    final minute = time.hour * 60 + time.minute;
+    if (minute < 5 * 60 || minute >= 19 * 60 + 30) return night;
+    if (minute < 7 * 60) return dawn;
+    if (minute >= 17 * 60 + 30) return evening;
+    return day;
+  }
+}
+
+const _weekdays = ['월', '화', '수', '목', '금', '토', '일'];
 
 /// Whole-picture poses and how tall each draws, so 부기 keeps one size while
 /// the pictures switch. The pictures themselves are never changed.
@@ -68,6 +111,9 @@ class BoogiStage extends StatefulWidget {
     required this.onFeed,
     this.next,
     this.onRecord,
+    this.onScan,
+    this.onScene,
+    this.listening = false,
     this.speak,
   });
 
@@ -92,6 +138,16 @@ class BoogiStage extends StatefulWidget {
   /// Feeds 부기; false when it cannot eat now.
   final bool Function() onFeed;
   final ValueChanged<String>? speak;
+
+  /// Opens the camera to register medicines from a medicine bag or
+  /// prescription. Shown as a big button while no medicine is registered.
+  final VoidCallback? onScan;
+
+  /// Saves the place 부기 stands in.
+  final ValueChanged<int>? onScene;
+
+  /// The phone is listening for "부기야".
+  final bool listening;
 
   @override
   State<BoogiStage> createState() => _BoogiStageState();
@@ -151,7 +207,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   bool _busy = false;
   bool _asleep = false;
   bool _started = false;
-  int _scene = 0;
+  late int _scene = widget.boogi.scene % stageScenes.length;
   int _idle = 0;
   final _pokes = <DateTime>[];
   double _rub = 0;
@@ -545,6 +601,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   void _changeScene() {
     _touched();
     setState(() => _scene = (_scene + 1) % stageScenes.length);
+    widget.onScene?.call(_scene);
     _say('${stageScenes[_scene].name}에 놀러 왔어요!');
     unawaited(_hop2(50, 600));
   }
@@ -595,7 +652,9 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final night = _night;
+    final scene = stageScenes[_scene];
+    final phase = SkyPhase.at(widget.now);
+    final night = phase == SkyPhase.night || scene.night;
     return SizedBox(
       height: widget.height,
       child: ClipRect(
@@ -603,27 +662,21 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
           fit: StackFit.expand,
           children: [
             Image.asset(
-              stageScenes[_scene].asset,
+              scene.asset,
               fit: BoxFit.cover,
-              alignment: Alignment.bottomLeft,
+              alignment: scene.align,
+              gaplessPlayback: true,
               excludeFromSemantics: true,
             ),
             IgnorePointer(
-              child: AnimatedOpacity(
-                opacity: night ? 1 : 0,
+              child: AnimatedContainer(
                 duration: const Duration(milliseconds: 800),
-                child: const DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topCenter,
-                      end: Alignment.bottomCenter,
-                      colors: [
-                        Color(0xCC0B1846),
-                        Color(0x882B1B4F),
-                        Color(0x00000000),
-                      ],
-                      stops: [0, .6, 1],
-                    ),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: scene.night ? SkyPhase.day.colors : phase.colors,
+                    stops: const [0, .6, 1],
                   ),
                 ),
               ),
@@ -646,9 +699,34 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
               child: Column(
                 children: [
                   _hud(),
-                  _bubble(),
-                  Expanded(child: _ground()),
-                  if (widget.onRecord != null) _recordButton(),
+                  _clock(phase, night),
+                  Expanded(
+                    child: LayoutBuilder(
+                      builder: (context, box) => Column(
+                        children: [
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxHeight: box.maxHeight * .45,
+                            ),
+                            child: _bubble(),
+                          ),
+                          Expanded(child: _ground()),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (widget.onRecord case final VoidCallback record)
+                    _bigButton('약 먹었어요', figmaIcon('home_imgicon', 32), record)
+                  else if (widget.onScan case final VoidCallback scan)
+                    _bigButton(
+                      '약 봉지 찍어서 등록',
+                      const Icon(
+                        Icons.photo_camera_rounded,
+                        size: 32,
+                        color: YaksonColor.onColor,
+                      ),
+                      scan,
+                    ),
                   _dock(),
                 ],
               ),
@@ -767,6 +845,61 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                   alignment: WrapAlignment.spaceBetween,
                   children: [next, coins, family],
                 ),
+        ),
+      ),
+    );
+  }
+
+  /// The time and date, kept current, over the sky.
+  Widget _clock(SkyPhase phase, bool night) {
+    final now = widget.now;
+    final ink = night ? Colors.white : YaksonColor.primary;
+    final halo = night ? const Color(0xAA000000) : const Color(0xCCFFFFFF);
+    final shadows = [
+      for (final offset in const [
+        Offset(0, 1),
+        Offset(1, 0),
+        Offset(0, -1),
+        Offset(-1, 0),
+      ])
+        Shadow(color: halo, offset: offset, blurRadius: 3),
+    ];
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.3,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
+        child: Semantics(
+          label:
+              '지금 ${clockText(now)}, ${now.month}월 ${now.day}일 '
+              '${_weekdays[now.weekday - 1]}요일',
+          excludeSemantics: true,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                clockText(now),
+                style: type(
+                  24,
+                  w: FontWeight.w800,
+                  c: ink,
+                ).copyWith(shadows: shadows),
+              ),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  '${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일'
+                  ' · ${phase.label}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: type(
+                    15,
+                    w: FontWeight.w700,
+                    c: ink,
+                  ).copyWith(shadows: shadows),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -892,6 +1025,50 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
             bottom: 8,
             child: _Bowl(onTap: () => unawaited(_feed())),
           ),
+          if (widget.listening)
+            Positioned(
+              top: 4,
+              left: 0,
+              right: 0,
+              child: IgnorePointer(
+                child: Center(
+                  child: MediaQuery.withClampedTextScaling(
+                    maxScaleFactor: 1.3,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: const Color(0xD9FFFFFF),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.hearing_rounded,
+                              size: 18,
+                              color: YaksonColor.boogiText,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              '"부기야" 하고 불러 보세요',
+                              style: type(
+                                15,
+                                w: FontWeight.w800,
+                                c: YaksonColor.boogiText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           for (final fx in _fx)
             AnimatedBuilder(
               animation: fx.motion,
@@ -1041,55 +1218,56 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     return lerpDouble(keys[i], keys[i + 1], at - i)! * math.pi / 180;
   }
 
-  Widget _recordButton() => MediaQuery.withClampedTextScaling(
-    maxScaleFactor: 1.4,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-      child: AnimatedBuilder(
-        animation: _breathe,
-        builder: (context, child) => Transform.scale(
-          scale: 1 + .03 * Curves.easeInOut.transform(_breathe.value),
-          child: child,
-        ),
-        child: Material(
-          color: YaksonColor.brand,
-          borderRadius: BorderRadius.circular(24),
-          elevation: 4,
-          child: InkWell(
-            borderRadius: BorderRadius.circular(24),
-            onTap: widget.onRecord,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 68),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 10,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    figmaIcon('home_imgicon', 32),
-                    const SizedBox(width: 10),
-                    Flexible(
-                      child: Text(
-                        '약 먹었어요',
-                        textAlign: TextAlign.center,
-                        style: type(
-                          26,
-                          w: FontWeight.w800,
-                          c: YaksonColor.onColor,
-                        ),
-                      ),
+  Widget _bigButton(String label, Widget icon, VoidCallback onTap) =>
+      MediaQuery.withClampedTextScaling(
+        maxScaleFactor: 1.4,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: AnimatedBuilder(
+            animation: _breathe,
+            builder: (context, child) => Transform.scale(
+              scale: 1 + .03 * Curves.easeInOut.transform(_breathe.value),
+              child: child,
+            ),
+            child: Material(
+              color: YaksonColor.brand,
+              borderRadius: BorderRadius.circular(24),
+              elevation: 4,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(24),
+                onTap: onTap,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 68),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
                     ),
-                  ],
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        icon,
+                        const SizedBox(width: 10),
+                        Flexible(
+                          child: Text(
+                            label,
+                            textAlign: TextAlign.center,
+                            style: type(
+                              26,
+                              w: FontWeight.w800,
+                              c: YaksonColor.onColor,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ),
           ),
         ),
-      ),
-    ),
-  );
+      );
 
   Widget _dock() => MediaQuery.withClampedTextScaling(
     maxScaleFactor: 1.3,

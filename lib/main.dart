@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
-import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
@@ -26,6 +25,7 @@ import 'ranking.dart';
 import 'reminders.dart';
 import 'report.dart';
 import 'senior.dart';
+import 'speech.dart';
 import 'stage.dart';
 import 'tokens.dart';
 import 'voice.dart';
@@ -174,7 +174,13 @@ class _HomeState extends State<_Home> {
   bool _family = false;
   bool _dialogOpen = false;
   int _tab = 0;
-  FlutterTts? _tts;
+  BoogiVoice? _voiceEngine;
+  bool _speaking = false;
+
+  /// "부기야" listening while the home screen is open.
+  Timer? _earTimer;
+  bool _earListening = false;
+  bool _resumed = true;
   final _homeScroll = ScrollController();
   double _stageHeight = 600;
 
@@ -192,7 +198,14 @@ class _HomeState extends State<_Home> {
     super.initState();
     _clock = Timer.periodic(const Duration(seconds: 15), (_) => _refresh());
     _lifecycle = AppLifecycleListener(
+      onHide: () {
+        _resumed = false;
+        _earTimer?.cancel();
+        unawaited(_device?.stop());
+      },
       onResume: () {
+        _resumed = true;
+        _earNext();
         _refresh();
         if (_awayForTask) {
           _awayForTask = false;
@@ -367,7 +380,9 @@ class _HomeState extends State<_Home> {
     _clock.cancel();
     _lifecycle.dispose();
     _homeScroll.dispose();
-    unawaited(_tts?.stop());
+    unawaited(_voiceEngine?.stop());
+    _earTimer?.cancel();
+    unawaited(_device?.stop());
     super.dispose();
   }
 
@@ -469,6 +484,7 @@ class _HomeState extends State<_Home> {
       } else {
         _listenOnOpen();
       }
+      _earNext();
     } on DamagedSection catch (error) {
       if (mounted) setState(() => _damaged = error.section);
     } on Object {
@@ -478,16 +494,21 @@ class _HomeState extends State<_Home> {
 
   Future<void> _speak(String text) async {
     if (!_boogi.voice) return;
+    await _speakNow(text, _settings.voice);
+  }
+
+  /// Reads [text] in [voice] and returns when it has been read out, so
+  /// "부기야" listening does not hear 부기 itself.
+  Future<void> _speakNow(String text, VoiceSettings voice) async {
+    _speaking = true;
     try {
       final speak = widget.speak;
       if (speak != null) return await speak(text);
-      final tts = _tts ??= FlutterTts();
-      await tts.setLanguage('ko-KR');
-      await tts.setSpeechRate(.45);
-      await tts.stop();
-      await tts.speak(text);
+      await (_voiceEngine ??= BoogiVoice()).say(text, voice);
     } on Object {
       // Speech is a convenience; the words are always on screen.
+    } finally {
+      _speaking = false;
     }
   }
 
@@ -663,6 +684,7 @@ class _HomeState extends State<_Home> {
                 (medicine.name, days),
           ],
           controller: _homeScroll,
+          onScan: _scan,
           stage: BoogiStage(
             height: _stageHeight,
             now: now,
@@ -681,6 +703,10 @@ class _HomeState extends State<_Home> {
               return true;
             },
             speak: (text) => unawaited(_speak(text)),
+            onScan: _book.medicines.isEmpty ? _scan : null,
+            onScene: (scene) =>
+                unawaited(_saveBoogi(_boogi.copyWith(scene: scene))),
+            listening: _boogi.ear && _listener != null,
           ),
         );
       },
@@ -1133,7 +1159,59 @@ class _HomeState extends State<_Home> {
     unawaited(_voice());
   }
 
+  bool get _earReady =>
+      _loaded &&
+      mounted &&
+      _boogi.ear &&
+      _resumed &&
+      !_family &&
+      _tab == 0 &&
+      !_dialogOpen &&
+      !_speaking &&
+      !_awayForTask &&
+      ModalRoute.of(context)?.isCurrent != false;
+
+  /// Listens again after [wait] while "부기야" listening is on.
+  void _earNext([Duration wait = const Duration(milliseconds: 700)]) {
+    _earTimer?.cancel();
+    if (!mounted || !_boogi.ear || _listener == null) return;
+    _earTimer = Timer(wait, () => unawaited(_earOnce()));
+  }
+
+  Future<void> _earOnce() async {
+    final listen = _listener;
+    if (listen == null || !_boogi.ear || !mounted) return;
+    if (!_earReady) return _earNext(const Duration(seconds: 2));
+    setState(() => _earListening = true);
+    String? heard;
+    try {
+      heard = await listen((_) {});
+    } on Object {
+      heard = null;
+    }
+    if (!mounted) return;
+    setState(() => _earListening = false);
+    final request = heard == null ? null : afterWakeWord(heard);
+    if (request != null && _boogi.ear) {
+      if (request.isEmpty) {
+        _say(BoogiLine(BoogiArt.hello.asset, '네! 말씀하세요.'), aloud: false);
+        await _speak('네! 말씀하세요.');
+        if (mounted) await _voice();
+      } else {
+        await _command(request);
+      }
+    }
+    _earNext(
+      heard == null
+          ? const Duration(seconds: 1)
+          : const Duration(milliseconds: 400),
+    );
+  }
+
   Future<void> _voice() async {
+    _earTimer?.cancel();
+    if (_earListening && widget.listen == null) await _device?.stop();
+    if (!mounted) return;
     final listen = _listener;
     if (listen == null) {
       _notice('이 기기에서는 음성 인식을 쓸 수 없어요.');
@@ -1234,6 +1312,8 @@ class _HomeState extends State<_Home> {
         } else {
           _say(BoogiLine(BoogiArt.faceCalm.asset, '오늘은 배불러요. 고마워요!'));
         }
+      case VoiceCommand.scan:
+        await _scan();
       case VoiceCommand.chat:
         if (_settings.hasAi) {
           await _openChat(first: heard);
@@ -1274,7 +1354,7 @@ class _HomeState extends State<_Home> {
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: Text('$feature은 AI 키가 필요해요'),
+        title: Text('$feature${topicMarker(feature)} AI 키가 필요해요'),
         content: const Text(
           '가족이 설정 > 부기 AI에서 Google AI Studio의 무료 Gemini API 키를 넣으면 쓸 수 있어요. '
           '키가 없어도 복약 알림과 기록은 모두 쓸 수 있어요.',
@@ -1317,7 +1397,7 @@ class _HomeState extends State<_Home> {
   /// Reads medicines from a prescription photo, then lets the family check
   /// every one before it is saved.
   Future<void> _scan() async {
-    if (!await _needAi('처방전 사진 읽기') || !mounted) return;
+    if (!await _needAi('약 봉지·처방전 사진 읽기') || !mounted) return;
     final source = await showModalBottomSheet<ImageSource>(
       context: context,
       showDragHandle: true,
@@ -1525,6 +1605,311 @@ class _HomeState extends State<_Home> {
     }
   }
 
+  static const _voiceSample = '안녕하세요! 저는 부기예요. 약 드실 시간이에요. 같이 챙겨요!';
+
+  Future<bool> _saveSettings(AppSettings settings) =>
+      _write(() => _prefs.writeSettings(settings), () => _settings = settings);
+
+  /// Picks how 부기 sounds and lets the family hear it first.
+  Future<void> _openVoice() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => StatefulBuilder(
+        builder: (context, refresh) {
+          final voice = _settings.voice;
+          Future<void> save(AppSettings next, {bool cloud = false}) async {
+            if (!await _saveSettings(next) || !context.mounted) return;
+            refresh(() {});
+            if (cloud) {
+              await _previewCloud();
+            } else {
+              await _speakNow(_voiceSample, next.voice);
+            }
+          }
+
+          Widget choice({
+            required String title,
+            String? subtitle,
+            required bool selected,
+            required VoidCallback onTap,
+          }) => Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Material(
+              color: selected ? YaksonColor.boogiSubtle : YaksonColor.neutral,
+              borderRadius: BorderRadius.circular(18),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: onTap,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 64),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          selected
+                              ? Icons.check_circle_rounded
+                              : Icons.circle_outlined,
+                          color: selected
+                              ? YaksonColor.boogiText
+                              : YaksonColor.tertiary,
+                          size: 28,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(title, style: type(19, w: FontWeight.w800)),
+                              if (subtitle != null)
+                                Text(
+                                  subtitle,
+                                  style: type(16, c: YaksonColor.secondary),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const Icon(
+                          Icons.volume_up_rounded,
+                          color: YaksonColor.tertiary,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+
+          final engine = _voiceEngine ??= BoogiVoice();
+          return Scaffold(
+            appBar: AppBar(
+              automaticallyImplyLeading: false,
+              title: TextButton(
+                style: TextButton.styleFrom(minimumSize: const Size(56, 56)),
+                onPressed: () => Navigator.maybePop(context),
+                child: Text('뒤로', style: type(18, c: YaksonColor.brandStrong)),
+              ),
+            ),
+            body: SafeArea(
+              child: ListView(
+                padding: const EdgeInsets.all(12),
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text('부기 목소리', style: type(32, w: FontWeight.w800)),
+                  ),
+                  CardSurface(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          '휴대폰 목소리 (무료)',
+                          style: type(22, w: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '누르면 바로 들어 볼 수 있어요.',
+                          style: type(17, c: YaksonColor.secondary),
+                        ),
+                        const SizedBox(height: 12),
+                        for (final style in VoiceStyle.values)
+                          choice(
+                            title: style.label,
+                            subtitle: style.hint,
+                            selected: !voice.usesCloud && voice.style == style,
+                            onTap: () => save(
+                              _settings.copyWith(
+                                voiceStyle: style.name,
+                                voiceCloud: false,
+                              ),
+                            ),
+                          ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '휴대폰에 있는 목소리',
+                          style: type(19, w: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 8),
+                        FutureBuilder<List<String>>(
+                          future: widget.speak == null
+                              ? engine.deviceVoices()
+                              : Future.value(const <String>[]),
+                          builder: (context, found) {
+                            final voices = found.data ?? const <String>[];
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                choice(
+                                  title: '기본 목소리',
+                                  selected: voice.deviceVoice.isEmpty,
+                                  onTap: () => save(
+                                    _settings.copyWith(
+                                      deviceVoice: '',
+                                      voiceCloud: false,
+                                    ),
+                                  ),
+                                ),
+                                for (final (index, item) in voices.indexed)
+                                  choice(
+                                    title: '목소리 ${index + 1}',
+                                    subtitle: item.split('|').first,
+                                    selected: voice.deviceVoice == item,
+                                    onTap: () => save(
+                                      _settings.copyWith(
+                                        deviceVoice: item,
+                                        voiceCloud: false,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '더 자연스러운 목소리를 받으려면\n'
+                          '· 아이폰: 설정 > 손쉬운 사용 > 읽기 및 말하기 > 음성 > 한국어에서 '
+                          '"향상된" 또는 "프리미엄" 목소리를 내려받아요.\n'
+                          '· 안드로이드: 설정 > 텍스트 음성 변환 > Google 음성 엔진 > '
+                          '음성 데이터 설치 > 한국어에서 고음질 목소리를 받아요.',
+                          style: type(16, c: YaksonColor.secondary),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  CardSurface(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          '고급 목소리 (Google 클라우드)',
+                          style: type(22, w: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          '사람처럼 자연스러운 목소리예요. 가족의 Google Cloud 키가 필요하고, '
+                          '한 달에 100만 자(부기 말 약 2만 번)까지 무료예요. 결제 계정을 '
+                          '등록해야 하며, 한 번 들은 말은 휴대폰에 저장해 다시 받지 않아요. '
+                          '인터넷이 안 되면 휴대폰 목소리로 말해요.',
+                          style: type(17, c: YaksonColor.secondary),
+                        ),
+                        const SizedBox(height: 12),
+                        YaksonButton(
+                          _settings.cloudKey.trim().isEmpty
+                              ? 'Google Cloud 키 넣기'
+                              : 'Google Cloud 키 바꾸기',
+                          minHeight: 56,
+                          size: 18,
+                          background: YaksonColor.neutral,
+                          foreground: YaksonColor.primary,
+                          onPressed: () async {
+                            await _editCloudKey();
+                            if (context.mounted) refresh(() {});
+                          },
+                        ),
+                        if (_settings.cloudKey.trim().isNotEmpty) ...[
+                          const SizedBox(height: 12),
+                          for (final item in cloudVoices)
+                            choice(
+                              title: item.label,
+                              subtitle: item.name,
+                              selected:
+                                  voice.usesCloud &&
+                                  cloudVoiceByName(voice.cloudVoice).name ==
+                                      item.name,
+                              onTap: () => save(
+                                _settings.copyWith(
+                                  voiceCloud: true,
+                                  cloudVoice: item.name,
+                                ),
+                                cloud: true,
+                              ),
+                            ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    ),
+  );
+
+  Future<void> _previewCloud() async {
+    final speak = widget.speak;
+    if (speak != null) return speak(_voiceSample);
+    try {
+      _speaking = true;
+      await (_voiceEngine ??= BoogiVoice()).sayCloud(
+        _voiceSample,
+        _settings.voice,
+      );
+    } on Object {
+      if (mounted) {
+        _notice(
+          '고급 목소리를 받지 못했어요. 키, 결제 계정, Text-to-Speech API 사용 설정을 확인해 주세요.',
+        );
+      }
+    } finally {
+      _speaking = false;
+    }
+  }
+
+  Future<void> _editCloudKey() async {
+    var draft = '';
+    final key = await showDialog<String>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('Google Cloud 키'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text(
+              'console.cloud.google.com에서 프로젝트를 만들고 결제 계정을 연결한 뒤, '
+              '"Cloud Text-to-Speech API"를 사용 설정하고 "사용자 인증 정보 > API 키"를 '
+              '만들어 붙여 넣어요. 키는 Text-to-Speech API만 쓰도록 제한해 두세요.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              obscureText: true,
+              autocorrect: false,
+              enableSuggestions: false,
+              onChanged: (value) => draft = value,
+              decoration: const InputDecoration(
+                labelText: 'Google Cloud API 키',
+                helperText: '키는 이 기기에만 저장돼요. 비워서 저장하면 지워져요.',
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          _dialogCancel(context),
+          YaksonButton(
+            '저장',
+            minHeight: 56,
+            size: 18,
+            onPressed: () => Navigator.pop(context, draft.trim()),
+          ),
+        ],
+      ),
+    );
+    if (key == null || !mounted) return;
+    await _saveSettings(
+      _settings.copyWith(
+        cloudKey: key,
+        voiceCloud: key.isNotEmpty && _settings.voiceCloud,
+      ),
+    );
+  }
+
   Future<void> _editAiKey() async {
     var draft = '';
     var model = _settings.aiModel;
@@ -1690,6 +2075,11 @@ class _HomeState extends State<_Home> {
                 await _saveBoogi(_boogi.copyWith(wake: on));
                 if (context.mounted) refresh(() {});
               },
+              onEar: (on) async {
+                await _saveBoogi(_boogi.copyWith(ear: on));
+                if (context.mounted) refresh(() {});
+                _earNext();
+              },
               onAiKey: () async {
                 await _editAiKey();
                 if (context.mounted) refresh(() {});
@@ -1723,6 +2113,7 @@ class _HomeState extends State<_Home> {
     required ValueChanged<bool> onVoice,
     required ValueChanged<bool> onCall,
     required ValueChanged<bool> onWake,
+    required ValueChanged<bool> onEar,
     required VoidCallback onAiKey,
     required VoidCallback onClearAi,
     required VoidCallback onNickname,
@@ -1782,16 +2173,35 @@ class _HomeState extends State<_Home> {
       const SizedBox(height: 12),
       CardSurface(
         padding: const EdgeInsets.fromLTRB(24, 12, 12, 12),
-        child: SwitchListTile(
-          contentPadding: EdgeInsets.zero,
-          minTileHeight: 64,
-          title: Text('부기 목소리 안내', style: type(20, w: FontWeight.w800)),
-          subtitle: Text(
-            '복약 시간과 칭찬을 소리로 알려 줘요.',
-            style: type(17, c: YaksonColor.secondary),
-          ),
-          value: _boogi.voice,
-          onChanged: onVoice,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              minTileHeight: 64,
+              title: Text('부기 목소리 안내', style: type(20, w: FontWeight.w800)),
+              subtitle: Text(
+                '복약 시간과 칭찬을 소리로 알려 줘요.',
+                style: type(17, c: YaksonColor.secondary),
+              ),
+              value: _boogi.voice,
+              onChanged: onVoice,
+            ),
+            Padding(
+              padding: const EdgeInsets.only(right: 12, bottom: 8),
+              child: YaksonButton(
+                '부기 목소리 고르기',
+                subtitle: _settings.voice.usesCloud
+                    ? '고급 목소리 · ${cloudVoiceByName(_settings.cloudVoice).label}'
+                    : _settings.voice.style.label,
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.boogiSubtle,
+                foreground: YaksonColor.boogiText,
+                onPressed: _openVoice,
+              ),
+            ),
+          ],
         ),
       ),
       const SizedBox(height: 12),
@@ -1800,6 +2210,21 @@ class _HomeState extends State<_Home> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              minTileHeight: 64,
+              title: Text(
+                '"부기야" 하고 부르면 대답하기',
+                style: type(20, w: FontWeight.w800),
+              ),
+              subtitle: Text(
+                '홈 화면이 켜져 있는 동안 계속 들어요. 손대지 않고 "부기야, 약 먹었어"처럼 '
+                '말하면 돼요. 배터리를 더 쓰고, 일부 휴대폰은 들을 때마다 작은 소리가 나요.',
+                style: type(17, c: YaksonColor.secondary),
+              ),
+              value: _boogi.ear,
+              onChanged: onEar,
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               minTileHeight: 64,
@@ -2180,7 +2605,7 @@ class _HomeState extends State<_Home> {
                         extra: [
                           YaksonButton(
                             '처방전 사진으로 등록',
-                            subtitle: '부기 AI가 약 이름과 시간을 읽어요',
+                            subtitle: '약 봉지나 처방전을 찍으면 부기 AI가 읽어요',
                             minHeight: 64,
                             size: 19,
                             background: YaksonColor.boogiSubtle,
