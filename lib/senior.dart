@@ -624,6 +624,7 @@ class FamilyPage extends StatelessWidget {
         if (unsure.isNotEmpty ||
             symptoms != null ||
             refills.isNotEmpty ||
+            visitHint(book, now) != null ||
             cautions.isNotEmpty) ...[
           CardSurface(
             color: YaksonColor.warningSubtle,
@@ -667,6 +668,11 @@ class FamilyPage extends StatelessWidget {
                       style: type(18, c: YaksonColor.body),
                     ),
                   ),
+                if (visitHint(book, now) case final String hint)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(hint, style: type(18, c: YaksonColor.body)),
+                  ),
                 for (final (medicine, days) in refills)
                   Padding(
                     padding: const EdgeInsets.only(top: 8),
@@ -677,6 +683,31 @@ class FamilyPage extends StatelessWidget {
                       style: type(18, c: YaksonColor.body),
                     ),
                   ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (book.upcomingVisits(now).firstOrNull case final Visit visit) ...[
+          CardSurface(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('다음 병원 가는 날', style: type(22, w: FontWeight.w800)),
+                Text(
+                  visit.when(now),
+                  style: type(
+                    24,
+                    w: FontWeight.w800,
+                    c: YaksonColor.brandStrong,
+                  ),
+                ),
+                Text(
+                  visit.memo.isEmpty
+                      ? visit.place
+                      : '${visit.place} · ${visit.memo}',
+                  style: type(19),
+                ),
               ],
             ),
           ),
@@ -774,4 +805,113 @@ class FamilyPage extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Upcoming hospital visits, with a button to add one.
+class VisitCard extends StatelessWidget {
+  const VisitCard({
+    super.key,
+    required this.now,
+    required this.visits,
+    required this.onAdd,
+    required this.onEdit,
+    this.hint,
+  });
+
+  final DateTime now;
+  final List<Visit> visits;
+  final VoidCallback onAdd;
+  final ValueChanged<Visit> onEdit;
+
+  /// Why a visit is needed soon, such as a medicine running out.
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) => CardSurface(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('병원 가는 날', style: type(22, w: FontWeight.w800)),
+        const SizedBox(height: 4),
+        if (hint case final String hint)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              hint,
+              style: type(18, w: FontWeight.w700, c: YaksonColor.warningText),
+            ),
+          ),
+        if (visits.isEmpty)
+          Text(
+            '진료 예약을 적어 두면 전날 저녁과 당일에 부기가 알려 드려요.',
+            style: type(18, c: YaksonColor.secondary),
+          ),
+        for (final visit in visits)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Material(
+              color: YaksonColor.neutral,
+              borderRadius: BorderRadius.circular(18),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => onEdit(visit),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 56),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          visit.when(now),
+                          style: type(
+                            20,
+                            w: FontWeight.w800,
+                            c: YaksonColor.brandStrong,
+                          ),
+                        ),
+                        Text(visit.place, style: type(20, w: FontWeight.w700)),
+                        if (visit.memo.isNotEmpty)
+                          Text(
+                            visit.memo,
+                            style: type(18, c: YaksonColor.secondary),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        const SizedBox(height: 12),
+        YaksonButton(
+          '병원 가는 날 등록',
+          minHeight: 56,
+          size: 18,
+          background: YaksonColor.brandSubtle,
+          foreground: YaksonColor.brandStrong,
+          onPressed: onAdd,
+        ),
+      ],
+    ),
+  );
+}
+
+/// Asks for a visit when a medicine runs out within a week and no visit
+/// is set before that day.
+String? visitHint(DoseBook book, DateTime now) {
+  for (final medicine in book.medicines.where((entry) => entry.active)) {
+    final left = medicine.daysLeft(now);
+    final refill = medicine.refill;
+    if (left == null || refill == null || left > 7) continue;
+    final covered = book
+        .upcomingVisits(now)
+        .any((visit) => !calendarDay(visit.at).isAfter(calendarDay(refill)));
+    if (covered) continue;
+    return left < 0
+        ? '${medicine.name}이(가) 떨어졌어요. 병원 가는 날을 정해 주세요.'
+        : '${medicine.name}이(가) ${refill.month}월 ${refill.day}일에 떨어져요. '
+              '그 전에 병원 가는 날을 정해 두세요.';
+  }
+  return null;
 }

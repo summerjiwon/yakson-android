@@ -21,6 +21,8 @@ enum VoiceCommand {
   attend,
   feed,
   scan,
+  weather,
+  visit,
   chat,
 }
 
@@ -48,6 +50,10 @@ VoiceCommand parseVoice(String heard) {
   if (has(['무슨약', '다음약', '약언제', '약뭐', '약시간', '오늘약', '약알려'])) {
     return VoiceCommand.nextDose;
   }
+  if (has(['날씨', '비와', '비오', '눈와', '눈오', '우산', '덥나', '춥나', '기온'])) {
+    return VoiceCommand.weather;
+  }
+  if (has(['병원', '진료', '예약'])) return VoiceCommand.visit;
   if (has(['물마셨', '물한잔', '물먹었', '물을마셨'])) return VoiceCommand.water;
   if (has(['걸었', '산책', '운동했'])) return VoiceCommand.walk;
   if (has(['출석'])) return VoiceCommand.attend;
@@ -128,3 +134,6 @@ String topicMarker(String word) {
   final code = word.codeUnitAt(word.length - 1) - 0xAC00;
   return code >= 0 && code < 11172 && code % 28 != 0 ? '은' : '는';
 }
+
+/// "이에요" after a final consonant, otherwise "예요": 혈압약이에요, 내과예요.
+String copula(String word) => topicMarker(word) == '은' ? '이에요' : '예요';

@@ -375,3 +375,211 @@ class _GuardianFormState extends State<GuardianForm> {
     ),
   );
 }
+
+class VisitForm extends StatefulWidget {
+  const VisitForm({
+    super.key,
+    this.visit,
+    required this.now,
+    required this.onSave,
+    this.onDelete,
+  });
+
+  final Visit? visit;
+  final DateTime Function() now;
+  final Future<bool> Function(VisitDraft) onSave;
+  final Future<bool> Function()? onDelete;
+
+  @override
+  State<VisitForm> createState() => _VisitFormState();
+}
+
+class _VisitFormState extends State<VisitForm> {
+  final _form = GlobalKey<FormState>();
+  late final _place = TextEditingController(text: widget.visit?.place);
+  late final _memo = TextEditingController(text: widget.visit?.memo);
+  late DateTime? _day = widget.visit == null
+      ? null
+      : calendarDay(widget.visit!.at);
+  late int? _minute = widget.visit == null
+      ? null
+      : widget.visit!.at.hour * 60 + widget.visit!.at.minute;
+  String? _error;
+  bool _saving = false;
+
+  Future<void> _pickDay() async {
+    final today = calendarDay(widget.now());
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _day ?? calendarDay(today, 1),
+      firstDate: today,
+      lastDate: calendarDay(today, 365),
+      helpText: '병원 가는 날',
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _day = picked;
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _pickTime() async {
+    final minute = _minute ?? 10 * 60;
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: minute ~/ 60, minute: minute % 60),
+      helpText: '진료 시간',
+    );
+    if (picked != null && mounted) {
+      setState(() {
+        _minute = picked.hour * 60 + picked.minute;
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final valid = _form.currentState!.validate();
+    final day = _day;
+    final minute = _minute;
+    final at = day == null || minute == null
+        ? null
+        : DateTime(day.year, day.month, day.day, minute ~/ 60, minute % 60);
+    setState(
+      () => _error = at == null
+          ? '날짜와 시간을 정해 주세요.'
+          : at.isBefore(widget.now())
+          ? '이미 지난 시간이에요. 다시 정해 주세요.'
+          : null,
+    );
+    if (!valid || _error != null) return;
+    setState(() => _saving = true);
+    final saved = await widget.onSave((
+      at: at!,
+      place: _place.text.trim(),
+      memo: _memo.text.trim(),
+    ));
+    if (!mounted) return;
+    if (saved) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _saving = false);
+    }
+  }
+
+  Future<void> _delete() async {
+    final delete = widget.onDelete;
+    if (_saving || delete == null) return;
+    setState(() => _saving = true);
+    final done = await delete();
+    if (!mounted) return;
+    if (done) {
+      Navigator.pop(context);
+    } else {
+      setState(() => _saving = false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _place.dispose();
+    _memo.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final day = _day;
+    final minute = _minute;
+    return FormPage(
+      title: widget.visit == null ? '병원 가는 날 등록' : '병원 가는 날 수정',
+      child: Form(
+        key: _form,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextFormField(
+              controller: _place,
+              maxLength: 40,
+              textInputAction: TextInputAction.next,
+              decoration: const InputDecoration(
+                labelText: '병원 이름',
+                hintText: '예: 동네 내과, 부산대병원 심장내과',
+              ),
+              validator: (value) =>
+                  (value ?? '').trim().isEmpty ? '병원 이름을 적어 주세요.' : null,
+            ),
+            const SizedBox(height: 14),
+            Text('날짜와 시간', style: type(22, w: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Text(
+              day == null
+                  ? '전날 저녁 7시와 두 시간 전에 부기가 알려 드려요.'
+                  : '${day.year}년 ${day.month}월 ${day.day}일 '
+                        '${weekdayNames[day.weekday - 1]}요일'
+                        '${minute == null ? '' : ' ${timeText(minute)}'}',
+              style: type(
+                day == null ? 18 : 20,
+                w: day == null ? FontWeight.w400 : FontWeight.w700,
+                c: day == null ? YaksonColor.secondary : YaksonColor.primary,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton(
+                  style: TextButton.styleFrom(minimumSize: const Size(56, 56)),
+                  onPressed: _saving ? null : _pickDay,
+                  child: Text(day == null ? '날짜 정하기' : '날짜 바꾸기'),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(minimumSize: const Size(56, 56)),
+                  onPressed: _saving ? null : _pickTime,
+                  child: Text(minute == null ? '시간 정하기' : '시간 바꾸기'),
+                ),
+              ],
+            ),
+            if (_error != null)
+              Semantics(
+                liveRegion: true,
+                child: Text(
+                  _error!,
+                  style: type(18, c: YaksonColor.dangerText),
+                ),
+              ),
+            const SizedBox(height: 14),
+            TextFormField(
+              controller: _memo,
+              maxLength: 80,
+              maxLines: 2,
+              decoration: const InputDecoration(
+                labelText: '챙길 것 (선택)',
+                hintText: '예: 공복으로 가기, 혈압 수첩',
+              ),
+            ),
+            const SizedBox(height: 12),
+            YaksonButton(
+              _saving ? '저장 중…' : '저장',
+              onPressed: _saving ? null : _save,
+            ),
+            if (widget.onDelete != null) ...[
+              const SizedBox(height: 8),
+              YaksonButton(
+                '이 날 지우기',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.surface,
+                foreground: YaksonColor.dangerText,
+                onPressed: _saving ? null : _delete,
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

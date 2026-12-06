@@ -29,6 +29,7 @@ import 'speech.dart';
 import 'stage.dart';
 import 'tokens.dart';
 import 'voice.dart';
+import 'weather.dart';
 
 typedef DialPhone = Future<bool> Function(String number);
 typedef Speak = Future<void> Function(String text);
@@ -53,6 +54,7 @@ class YaksonApp extends StatelessWidget {
     this.pickImage,
     this.share,
     this.rankingClient,
+    this.weatherClient,
   });
 
   final DateTime Function() now;
@@ -74,6 +76,9 @@ class YaksonApp extends StatelessWidget {
 
   /// Talks to the ranking server. Defaults to a plain HTTP client.
   final http.Client? rankingClient;
+
+  /// Reads the weather. Defaults to a plain HTTP client.
+  final http.Client? weatherClient;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -110,6 +115,7 @@ class YaksonApp extends StatelessWidget {
       pickImage: pickImage,
       share: share,
       rankingClient: rankingClient,
+      weatherClient: weatherClient,
     ),
   );
 }
@@ -125,6 +131,7 @@ class _Home extends StatefulWidget {
     required this.pickImage,
     required this.share,
     required this.rankingClient,
+    required this.weatherClient,
   });
 
   final DateTime Function() now;
@@ -136,6 +143,7 @@ class _Home extends StatefulWidget {
   final PickImage? pickImage;
   final ShareReport? share;
   final http.Client? rankingClient;
+  final http.Client? weatherClient;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -184,6 +192,12 @@ class _HomeState extends State<_Home> {
   final _homeScroll = ScrollController();
   double _stageHeight = 600;
 
+  /// Today's weather, read every 30 minutes while the app is open.
+  Weather? _weather;
+  DateTime? _weatherTried;
+  bool _weatherBusy = false;
+  late final http.Client _weatherHttp = widget.weatherClient ?? http.Client();
+
   /// Dose keys whose time already arrived, so 부기 calls only once per dose.
   final _seen = <String>{};
 
@@ -226,6 +240,45 @@ class _HomeState extends State<_Home> {
     _callWhenDue();
     unawaited(_syncReminders());
     unawaited(_pushRank());
+    unawaited(_readWeather());
+  }
+
+  /// Reads the weather when it is older than 30 minutes. A failure keeps
+  /// the last reading for up to three hours and says nothing.
+  Future<void> _readWeather({bool now = false}) async {
+    if (!_settings.weather || _weatherBusy) {
+      if (!_settings.weather && _weather != null) {
+        setState(() => _weather = null);
+      }
+      return;
+    }
+    final at = widget.now();
+    final tried = _weatherTried;
+    if (!now &&
+        tried != null &&
+        at.difference(tried) < const Duration(minutes: 30) &&
+        !at.isBefore(tried)) {
+      return;
+    }
+    _weatherBusy = true;
+    _weatherTried = at;
+    try {
+      final weather = await fetchWeather(
+        _weatherHttp,
+        districtByName(_settings.district),
+        at,
+      );
+      if (mounted) setState(() => _weather = weather);
+    } on Object {
+      final old = _weather;
+      if (mounted &&
+          old != null &&
+          at.difference(old.at) > const Duration(hours: 3)) {
+        setState(() => _weather = null);
+      }
+    } finally {
+      _weatherBusy = false;
+    }
   }
 
   late final _rankingServer = RankingServer(client: widget.rankingClient);
@@ -479,6 +532,7 @@ class _HomeState extends State<_Home> {
       _seen.addAll(_due(widget.now()).map((dose) => dose.key));
       unawaited(_syncReminders());
       unawaited(_pushRank());
+      unawaited(_readWeather());
       if (await _reminders.openedFromCall()) {
         _answerNow();
       } else {
@@ -707,6 +761,9 @@ class _HomeState extends State<_Home> {
             onScene: (scene) =>
                 unawaited(_saveBoogi(_boogi.copyWith(scene: scene))),
             listening: _boogi.ear && _listener != null,
+            weather: _weather,
+            onWeather: () =>
+                _say(BoogiLine(BoogiArt.teacher.asset, _weather?.report ?? '')),
           ),
         );
       },
@@ -1267,7 +1324,8 @@ class _HomeState extends State<_Home> {
             BoogiArt.teacher.asset,
             next == null
                 ? '예정된 약이 없어요.'
-                : '다음 약은 ${clockText(next.due)} ${next.name}이에요.',
+                : '다음 약은 ${clockText(next.due)} '
+                      '${next.name}${copula(next.name)}.',
           ),
         );
       case VoiceCommand.emergency:
@@ -1314,6 +1372,36 @@ class _HomeState extends State<_Home> {
         }
       case VoiceCommand.scan:
         await _scan();
+      case VoiceCommand.weather:
+        if (!_settings.weather) {
+          _say(
+            BoogiLine(
+              BoogiArt.confused.asset,
+              '날씨 알림이 꺼져 있어요. 설정에서 "부기가 날씨 알려 주기"를 켜 주세요.',
+            ),
+          );
+          return;
+        }
+        await _readWeather(now: _weather == null);
+        if (!mounted) return;
+        _say(
+          BoogiLine(
+            BoogiArt.teacher.asset,
+            _weather?.report ?? '지금은 날씨를 못 읽었어요. 인터넷이 되는지 봐 주세요.',
+          ),
+        );
+      case VoiceCommand.visit:
+        final visit = _book.upcomingVisits(now).firstOrNull;
+        _say(
+          BoogiLine(
+            BoogiArt.teacher.asset,
+            visit == null
+                ? '정해 둔 병원 가는 날이 없어요. 내 약통에서 등록할 수 있어요.'
+                : '다음 병원은 ${visit.when(now)} '
+                      '${visit.place}${copula(visit.place)}.'
+                      '${visit.memo.isEmpty ? '' : ' ${visit.memo}.'}',
+          ),
+        );
       case VoiceCommand.chat:
         if (_settings.hasAi) {
           await _openChat(first: heard);
@@ -1345,6 +1433,9 @@ class _HomeState extends State<_Home> {
       for (final dose in doses)
         '오늘 약: ${clockText(dose.due)} ${dose.name} (${status[dose.status(now)]})',
       '부기 레벨: ${_boogi.level}, 코인: ${_boogi.coins}',
+      if (_weather case final Weather weather) '오늘 날씨: ${weather.report}',
+      if (_book.upcomingVisits(now).firstOrNull case final Visit visit)
+        '다음 병원: ${visit.when(now)} ${visit.place}',
     ].join('\n');
   }
 
@@ -1609,6 +1700,43 @@ class _HomeState extends State<_Home> {
 
   Future<bool> _saveSettings(AppSettings settings) =>
       _write(() => _prefs.writeSettings(settings), () => _settings = settings);
+
+  Future<void> _pickDistrict() async {
+    final current = districtByName(_settings.district).name;
+    final picked = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('어느 구에 사세요?'),
+        children: [
+          for (final district in busanDistricts)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, district.name),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    district.name == current
+                        ? '${district.name} (지금)'
+                        : district.name,
+                    style: type(
+                      20,
+                      w: district.name == current
+                          ? FontWeight.w800
+                          : FontWeight.w400,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (picked == null || !mounted || picked == current) return;
+    await _saveSettings(_settings.copyWith(district: picked));
+    setState(() => _weather = null);
+    await _readWeather(now: true);
+  }
 
   /// Picks how 부기 sounds and lets the family hear it first.
   Future<void> _openVoice() => Navigator.of(context).push<void>(
@@ -2080,6 +2208,15 @@ class _HomeState extends State<_Home> {
                 if (context.mounted) refresh(() {});
                 _earNext();
               },
+              onWeather: (on) async {
+                await _saveSettings(_settings.copyWith(weather: on));
+                if (context.mounted) refresh(() {});
+                unawaited(_readWeather(now: true));
+              },
+              onDistrict: () async {
+                await _pickDistrict();
+                if (context.mounted) refresh(() {});
+              },
               onAiKey: () async {
                 await _editAiKey();
                 if (context.mounted) refresh(() {});
@@ -2114,6 +2251,8 @@ class _HomeState extends State<_Home> {
     required ValueChanged<bool> onCall,
     required ValueChanged<bool> onWake,
     required ValueChanged<bool> onEar,
+    required ValueChanged<bool> onWeather,
+    required VoidCallback onDistrict,
     required VoidCallback onAiKey,
     required VoidCallback onClearAi,
     required VoidCallback onNickname,
@@ -2201,6 +2340,43 @@ class _HomeState extends State<_Home> {
                 onPressed: _openVoice,
               ),
             ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
+      CardSurface(
+        padding: const EdgeInsets.fromLTRB(24, 12, 12, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              minTileHeight: 64,
+              title: Text('부기가 날씨 알려 주기', style: type(20, w: FontWeight.w800)),
+              subtitle: Text(
+                '사는 곳의 날씨를 30분마다 받아 비·눈·더위·추위를 알려 줘요. '
+                '위치 권한은 쓰지 않고, 고른 구의 좌표만 날씨 서비스에 보내요. '
+                '날씨 정보: Open-Meteo.com (CC BY 4.0)',
+                style: type(17, c: YaksonColor.secondary),
+              ),
+              value: _settings.weather,
+              onChanged: onWeather,
+            ),
+            if (_settings.weather)
+              Padding(
+                padding: const EdgeInsets.only(right: 12, bottom: 8),
+                child: YaksonButton(
+                  '사는 곳 고르기',
+                  subtitle:
+                      '부산 ${districtByName(_settings.district).name}'
+                      '${_weather == null ? '' : ' · ${_weather!.short}'}',
+                  minHeight: 56,
+                  size: 18,
+                  background: YaksonColor.neutral,
+                  foreground: YaksonColor.primary,
+                  onPressed: onDistrict,
+                ),
+              ),
           ],
         ),
       ),
@@ -2438,6 +2614,12 @@ class _HomeState extends State<_Home> {
         '안녕하세요! 저는 부기예요. 드시는 약을 등록하면 시간마다 알려 드릴게요.',
       );
     }
+    // A visit later today matters more than an earlier missed dose.
+    if (_book.upcomingVisits(now).firstOrNull case final Visit visit
+        when calendarDay(visit.at) == calendarDay(now) &&
+            now.isBefore(visit.at)) {
+      return _visitLine(now)!;
+    }
     final statuses = today.map((dose) => dose.status(now)).toList();
     if (statuses.contains(DoseStatus.unsure)) {
       return BoogiLine(
@@ -2451,11 +2633,15 @@ class _HomeState extends State<_Home> {
         '놓친 약이 있어요. 한꺼번에 드시지 말고, 다음 약은 부기랑 꼭 챙겨요.',
       );
     }
+    if (_visitLine(now) case final BoogiLine line) return line;
     if (today.isNotEmpty && statuses.every((s) => s == DoseStatus.taken)) {
       return BoogiLine(BoogiArt.love.asset, '오늘 약을 모두 드셨어요! 정말 잘하셨어요.');
     }
     if (now.hour >= 22 || now.hour < 6) {
       return BoogiLine(BoogiArt.faceSleep.asset, '푹 주무세요. 내일 만나요.');
+    }
+    if (_weather?.advice case final String advice when now.hour < 21) {
+      return BoogiLine(BoogiArt.teacher.asset, advice);
     }
     final next = upcoming.firstOrNull;
     final outfit = outfitById(_boogi.outfit).asset;
@@ -2466,6 +2652,58 @@ class _HomeState extends State<_Home> {
           : '다음 약: ${clockText(next.due)} ${next.name}. 시간이 되면 부기가 알려 드릴게요.',
     );
   }
+
+  /// Tells of a hospital visit today, or tomorrow from the afternoon on.
+  BoogiLine? _visitLine(DateTime now) {
+    final visit = _book.upcomingVisits(now).firstOrNull;
+    if (visit == null) return null;
+    final days =
+        calendarDay(visit.at).difference(calendarDay(now)).inHours ~/ 24;
+    final memo = visit.memo.isEmpty ? '' : ' ${visit.memo}.';
+    if (days == 0) {
+      return BoogiLine(
+        BoogiArt.teacher.asset,
+        now.isAfter(visit.at)
+            ? '병원 잘 다녀오셨어요? 약이 바뀌었으면 내 약통에서 고쳐 주세요.'
+            : '오늘 ${clockText(visit.at)} ${visit.place} 가는 날이에요.$memo '
+                  '약 봉투와 신분증 챙기세요.',
+      );
+    }
+    if (days == 1 && now.hour >= 12) {
+      return BoogiLine(
+        BoogiArt.teacher.asset,
+        '내일 ${clockText(visit.at)} ${visit.place} 가는 날이에요.$memo',
+      );
+    }
+    return null;
+  }
+
+  Future<void> _editVisit([Visit? visit]) => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => VisitForm(
+        visit: visit,
+        now: widget.now,
+        onSave: (draft) async {
+          final saved = await _saveBook(
+            _book.saveVisit(draft, widget.now(), previous: visit),
+          );
+          if (saved && mounted) {
+            _say(
+              BoogiLine(
+                BoogiArt.good.asset,
+                '${Visit(0, draft.at, draft.place).when(widget.now())} '
+                '${draft.place}, 부기가 기억할게요. 전날 저녁에 알려 드릴게요.',
+              ),
+            );
+          }
+          return saved;
+        },
+        onDelete: visit == null
+            ? null
+            : () => _saveBook(_book.removeVisit(visit)),
+      ),
+    ),
+  );
 
   BoogiLine _roomLine(DateTime now) {
     if (_recentEvent(now) case final BoogiLine line) return line;
@@ -2611,6 +2849,13 @@ class _HomeState extends State<_Home> {
                             background: YaksonColor.boogiSubtle,
                             foreground: YaksonColor.boogiText,
                             onPressed: _scan,
+                          ),
+                          VisitCard(
+                            now: now,
+                            visits: _book.upcomingVisits(now),
+                            hint: visitHint(_book, now),
+                            onAdd: _editVisit,
+                            onEdit: _editVisit,
                           ),
                           if (_book.medicines.any((item) => item.active))
                             CautionCard(

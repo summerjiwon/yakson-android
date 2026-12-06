@@ -95,7 +95,10 @@ void main() {
     expect(parseVoice('가슴이 아파'), VoiceCommand.emergency);
     expect(parseVoice('머리가 어지러워'), VoiceCommand.unwell);
     expect(parseVoice('물 한잔 마셨어'), VoiceCommand.water);
-    expect(parseVoice('오늘 날씨 좋다'), VoiceCommand.chat);
+    expect(parseVoice('노래 불러 줘'), VoiceCommand.chat);
+    expect(parseVoice('오늘 날씨 어때?'), VoiceCommand.weather);
+    expect(parseVoice('우산 가져가야 돼?'), VoiceCommand.weather);
+    expect(parseVoice('병원 언제 가?'), VoiceCommand.visit);
   });
 
   group('interactions', () {

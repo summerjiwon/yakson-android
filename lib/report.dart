@@ -22,6 +22,8 @@ class AppSettings {
     this.voiceCloud = false,
     this.cloudKey = '',
     this.cloudVoice = '',
+    this.weather = true,
+    this.district = '',
   });
 
   /// The family's own Google AI Studio (Gemini) API key, kept only on this
@@ -52,6 +54,12 @@ class AppSettings {
   final String cloudKey;
   final String cloudVoice;
 
+  /// 부기 tells today's weather in [district], read from Open-Meteo.
+  final bool weather;
+
+  /// The Busan district the person lives in, for the weather.
+  final String district;
+
   bool get hasAi => aiKey.trim().isNotEmpty;
 
   VoiceSettings get voice => VoiceSettings(
@@ -77,6 +85,8 @@ class AppSettings {
     bool? voiceCloud,
     String? cloudKey,
     String? cloudVoice,
+    bool? weather,
+    String? district,
   }) => AppSettings(
     aiKey: aiKey ?? this.aiKey,
     aiModel: aiModel ?? this.aiModel,
@@ -89,6 +99,8 @@ class AppSettings {
     voiceCloud: voiceCloud ?? this.voiceCloud,
     cloudKey: cloudKey ?? this.cloudKey,
     cloudVoice: cloudVoice ?? this.cloudVoice,
+    weather: weather ?? this.weather,
+    district: district ?? this.district,
   );
 
   /// Gives the phone a participant code the first time it is needed.
@@ -117,6 +129,8 @@ class AppSettings {
       voiceCloud: json['voiceCloud'] as bool? ?? false,
       cloudKey: json['cloudKey'] as String? ?? '',
       cloudVoice: json['cloudVoice'] as String? ?? '',
+      weather: json['weather'] as bool? ?? true,
+      district: json['district'] as String? ?? '',
     );
   }
 
@@ -132,6 +146,8 @@ class AppSettings {
     'voiceCloud': voiceCloud,
     'cloudKey': cloudKey,
     'cloudVoice': cloudVoice,
+    'weather': weather,
+    'district': district,
   };
 }
 

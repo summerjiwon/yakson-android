@@ -54,6 +54,18 @@ http.Response gemini(String text) => http.Response.bytes(
   headers: {'content-type': 'application/json'},
 );
 
+/// An Open-Meteo answer: weather code, temperature now, high, low and
+/// chance of rain.
+Map<String, Object> forecast(int code, num temp, num high, num low, int rain) =>
+    {
+      'current': {'temperature_2m': temp, 'weather_code': code},
+      'daily': {
+        'temperature_2m_max': [high],
+        'temperature_2m_min': [low],
+        'precipitation_probability_max': [rain],
+      },
+    };
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime(2026, 12, 2, 8, 30);
@@ -90,6 +102,10 @@ void main() {
   setUp(ranked.clear);
   var board = <Map<String, Object?>>[];
   setUp(() => board = []);
+  final weatherAsked = <Uri>[];
+  setUp(weatherAsked.clear);
+  var sky = forecast(1, 8, 12, 4, 10);
+  setUp(() => sky = forecast(1, 8, 12, 4, 10));
 
   Future<void> open(
     WidgetTester tester, {
@@ -130,6 +146,10 @@ void main() {
               ? jsonEncode(board)
               : '';
           return http.Response.bytes(utf8.encode(body), 200);
+        }),
+        weatherClient: MockClient((request) async {
+          weatherAsked.add(request.url);
+          return http.Response(jsonEncode(sky), 200);
         }),
       ),
     );
@@ -673,7 +693,8 @@ void main() {
   ) async {
     await open(tester, clock: () => DateTime(2026, 12, 2, 18, 5));
     expect(find.text('오후 6:05'), findsOneWidget);
-    expect(find.textContaining('12월 2일 수요일 · 저녁 노을'), findsOneWidget);
+    expect(find.text('12월 2일 수요일'), findsWidgets);
+    expect(find.text('맑음 8°'), findsOneWidget);
     expect(find.text('약 봉지 찍어서 등록'), findsOneWidget);
 
     await tap(tester, '남포동 골목');
@@ -687,6 +708,117 @@ void main() {
     heard.add('부기야 약 봉지 찍어줘');
     await tap(tester, '부기야');
     expect(find.text('약 봉지·처방전 사진 읽기는 AI 키가 필요해요'), findsOneWidget);
+  });
+
+  testWidgets('rain falls on the stage and 부기 tells to take an umbrella', (
+    tester,
+  ) async {
+    sky = forecast(61, 9, 11, 7, 90);
+    await oneMedicine(minute: 1200);
+    await open(tester, clock: () => DateTime(2026, 12, 2, 13));
+    expect(weatherAsked.single.queryParameters['latitude'], '35.163');
+    expect(find.text('비 9°'), findsOneWidget);
+    expect(find.textContaining('우산 챙기시고'), findsOneWidget);
+
+    await tester.tap(find.text('비 9°'));
+    await tester.pumpAndSettle();
+    expect(spoken.last, startsWith('오늘 비, 지금 9도예요.'));
+
+    heard.add('부기야 오늘 날씨 어때');
+    await tap(tester, '부기야');
+    expect(spoken.last, contains('낮 최고 11도'));
+
+    await tap(tester, '내 약통');
+    await tap(tester, '설정');
+    await tap(tester, '사는 곳 고르기\n부산 부산진구 · 비 9°');
+    sky = forecast(0, 10, 13, 5, 0);
+    await tap(tester, '해운대구');
+    expect((await YaksonPreferences().read()).settings.district, '해운대구');
+    expect(weatherAsked.last.queryParameters['latitude'], '35.1631');
+    expect(find.text('사는 곳 고르기\n부산 해운대구 · 맑음 10°'), findsOneWidget);
+
+    await tap(tester, '부기가 날씨 알려 주기');
+    expect((await YaksonPreferences().read()).settings.weather, isFalse);
+    expect(find.textContaining('사는 곳 고르기'), findsNothing);
+  });
+
+  testWidgets('a hospital visit is registered, reminded and told', (
+    tester,
+  ) async {
+    await oneMedicine();
+    await open(tester);
+    await tap(tester, '내 약통');
+    expect(find.textContaining('진료 예약을 적어 두면'), findsOneWidget);
+    await tap(tester, '병원 가는 날 등록');
+    await tap(tester, '저장');
+    expect(find.text('병원 이름을 적어 주세요.'), findsOneWidget);
+    expect(find.text('날짜와 시간을 정해 주세요.'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '병원 이름'),
+      '동네 내과',
+    );
+    await tap(tester, '날짜 정하기');
+    await tap(tester, '확인');
+    await tap(tester, '시간 정하기');
+    await tap(tester, '확인');
+    expect(find.text('2026년 12월 3일 목요일 오전 10:00'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '챙길 것 (선택)'),
+      '공복으로 가기',
+    );
+    await tap(tester, '저장');
+
+    final visit = (await YaksonPreferences().read()).book.visits.single;
+    expect(visit.at, DateTime(2026, 12, 3, 10));
+    expect(visit.memo, '공복으로 가기');
+    expect(spoken.last, contains('내일 오전 10:00 동네 내과, 부기가 기억할게요'));
+    expect(
+      reminders.last
+          .where((reminder) => reminder.title.contains('병원'))
+          .map((reminder) => reminder.at),
+      [DateTime(2026, 12, 2, 19), DateTime(2026, 12, 3, 8)],
+    );
+    expect(find.text('내일 오전 10:00'), findsOneWidget);
+
+    await tap(tester, '홈');
+    heard.add('부기야 병원 언제 가');
+    await tap(tester, '부기야');
+    expect(spoken.last, '다음 병원은 내일 오전 10:00 동네 내과예요. 공복으로 가기.');
+
+    await tap(tester, '가족 화면');
+    expect(find.text('다음 병원 가는 날'), findsOneWidget);
+    expect(find.text('동네 내과 · 공복으로 가기'), findsOneWidget);
+  });
+
+  testWidgets('the day before a visit 부기 reminds from the afternoon', (
+    tester,
+  ) async {
+    final prefs = await oneMedicine(minute: 1200);
+    final book = (await prefs.read()).book;
+    await prefs.writeBook(
+      book.saveVisit((
+        at: DateTime(2026, 12, 3, 10),
+        place: '동네 내과',
+        memo: '',
+      ), now),
+    );
+    await open(tester, clock: () => DateTime(2026, 12, 2, 15));
+    expect(find.textContaining('내일 오전 10:00 동네 내과 가는 날이에요'), findsOneWidget);
+  });
+
+  testWidgets('a visit later today comes before a missed dose', (tester) async {
+    final prefs = await oneMedicine(minute: 420);
+    final book = (await prefs.read()).book;
+    await prefs.writeBook(
+      book.saveVisit((
+        at: DateTime(2026, 12, 3, 10),
+        place: '동네 내과',
+        memo: '',
+      ), now),
+    );
+    await open(tester, clock: () => DateTime(2026, 12, 3, 9, 30));
+    expect(find.textContaining('오늘 오전 10:00 동네 내과 가는 날이에요'), findsOneWidget);
   });
 
   testWidgets('choose how 부기 sounds and hear it right away', (tester) async {
@@ -798,9 +930,9 @@ void main() {
     await tap(tester, '부기야');
     expect((await prefs.read()).health.on(now).water, 1);
 
-    heard.add('오늘 날씨 좋다');
+    heard.add('노래 불러 줘');
     await tap(tester, '부기야');
-    expect(spoken.last, contains('"오늘 날씨 좋다"라고 들었어요'));
+    expect(spoken.last, contains('"노래 불러 줘"라고 들었어요'));
   });
 
   testWidgets('"부기야" mode listens as soon as the app opens', (tester) async {

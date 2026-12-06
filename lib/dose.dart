@@ -176,16 +176,101 @@ class Dose {
   };
 }
 
+/// A day to see the doctor, such as a check-up or getting a new
+/// prescription before the medicine runs out.
+class Visit {
+  const Visit(this.id, this.at, this.place, {this.memo = ''});
+
+  final int id;
+  final DateTime at;
+
+  /// The hospital or clinic, such as "OO내과".
+  final String place;
+
+  /// What to bring or remember, such as "공복으로 가기".
+  final String memo;
+
+  /// "내일 오전 10:00", "12월 9일 화요일 오후 2:00".
+  String when(DateTime now) {
+    final days = calendarDay(at).difference(calendarDay(now)).inHours ~/ 24;
+    final day = switch (days) {
+      0 => '오늘',
+      1 => '내일',
+      2 => '모레',
+      _ => '${at.month}월 ${at.day}일 ${weekdayNames[at.weekday - 1]}요일',
+    };
+    return '$day ${clockText(at)}';
+  }
+
+  factory Visit.fromJson(Map<String, dynamic> json) {
+    final place = (json['place'] as String).trim();
+    if (place.isEmpty) throw const FormatException('Invalid visit');
+    return Visit(
+      json['id'] as int,
+      DateTime.parse(json['at'] as String),
+      place,
+      memo: json['memo'] as String? ?? '',
+    );
+  }
+
+  Map<String, Object> toJson() => {
+    'id': id,
+    'at': at.toIso8601String(),
+    'place': place,
+    'memo': memo,
+  };
+}
+
+const weekdayNames = ['월', '화', '수', '목', '금', '토', '일'];
+
+typedef VisitDraft = ({DateTime at, String place, String memo});
+
 class DoseBook {
   const DoseBook({
     this.medicines = const [],
     this.history = const {},
     this.nextId = 1,
+    this.visits = const [],
   });
 
   final List<Medicine> medicines;
   final Map<String, Dose> history;
   final int nextId;
+
+  /// Hospital visits, soonest first.
+  final List<Visit> visits;
+
+  /// Visits still ahead, including one that started up to three hours ago.
+  List<Visit> upcomingVisits(DateTime now) => [
+    for (final visit in visits)
+      if (visit.at.add(const Duration(hours: 3)).isAfter(now)) visit,
+  ];
+
+  DoseBook saveVisit(VisitDraft draft, DateTime now, {Visit? previous}) {
+    final id = previous?.id ?? nextId;
+    final saved = Visit(id, draft.at, draft.place, memo: draft.memo);
+    final cutoff = calendarDay(now, -60);
+    return DoseBook(
+      medicines: medicines,
+      history: history,
+      nextId: previous == null ? nextId + 1 : nextId,
+      visits: [
+        for (final visit in visits)
+          if (visit.id != id && visit.at.isAfter(cutoff)) visit,
+        saved,
+      ]..sort((a, b) => a.at.compareTo(b.at)),
+    );
+  }
+
+  DoseBook removeVisit(Visit visit) => DoseBook(
+    medicines: medicines,
+    history: history,
+    nextId: nextId,
+    visits: [
+      for (final entry in visits)
+        if (entry.id != visit.id) entry,
+    ],
+  );
 
   factory DoseBook.fromJson(Map<String, dynamic> json) {
     final logs = (json['history'] as List<dynamic>).map(
@@ -197,6 +282,11 @@ class DoseBook {
           .toList(),
       history: {for (final row in logs) row.key: row},
       nextId: json['nextId'] as int,
+      visits:
+          (json['visits'] as List<dynamic>? ?? const [])
+              .map((row) => Visit.fromJson(row as Map<String, dynamic>))
+              .toList()
+            ..sort((a, b) => a.at.compareTo(b.at)),
     );
   }
 
@@ -204,6 +294,8 @@ class DoseBook {
     'medicines': medicines.map((medicine) => medicine.toJson()).toList(),
     'history': history.values.map((dose) => dose.toJson()).toList(),
     'nextId': nextId,
+    if (visits.isNotEmpty)
+      'visits': visits.map((visit) => visit.toJson()).toList(),
   };
 
   List<Dose> onDay(DateTime day) {
@@ -278,6 +370,7 @@ class DoseBook {
       ],
       history: _preserveMissed(medicineId, now),
       nextId: id,
+      visits: visits,
     );
   }
 
@@ -298,6 +391,7 @@ class DoseBook {
     ],
     history: _preserveMissed(medicine.id, now),
     nextId: nextId,
+    visits: visits,
   );
 
   DoseBook record(String key, DateTime now) => _resolve(key, now, true);
@@ -315,6 +409,7 @@ class DoseBook {
         key: taken ? dose.recorded(now) : dose.markedUnsure(now),
       },
       nextId: nextId,
+      visits: visits,
     );
   }
 

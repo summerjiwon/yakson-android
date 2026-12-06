@@ -39,6 +39,7 @@ const reminderPayload = 'boogi-call';
 const _doseBase = 10000;
 const _followBase = 20000;
 const _refillBase = 30000;
+const _visitBase = 50000;
 
 /// Minutes after the dose time when 부기 checks again.
 const followUpMinutes = 30;
@@ -126,6 +127,47 @@ List<Reminder> planReminders(DoseBook book, DateTime now, {bool call = true}) {
             : '${medicine.name}이(가) $days일 뒤 떨어져요. 병원·약국 방문을 챙겨 주세요.',
       ),
     );
+  }
+
+  plan.addAll(planVisitReminders(book, now));
+  return plan;
+}
+
+/// Reminds of each hospital visit in the next 60 days: the evening
+/// before at 7 and two hours before (not earlier than 7 in the morning).
+List<Reminder> planVisitReminders(DoseBook book, DateTime now) {
+  final plan = <Reminder>[];
+  final end = now.add(const Duration(days: 60));
+  for (final visit in book.visits) {
+    if (!visit.at.isAfter(now) || visit.at.isAfter(end)) continue;
+    final memo = visit.memo.isEmpty ? '' : ' ${visit.memo}';
+    final eve = calendarDay(visit.at, -1).add(const Duration(hours: 19));
+    if (eve.isAfter(now)) {
+      plan.add(
+        Reminder(
+          id: _visitBase + (visit.id % 5000) * 2,
+          at: eve,
+          title: '내일은 병원 가는 날이에요',
+          body:
+              '내일 ${clockText(visit.at)} ${visit.place}.$memo '
+              '약 봉투와 신분증을 챙겨 두세요.',
+        ),
+      );
+    }
+    var before = visit.at.subtract(const Duration(hours: 2));
+    final morning = calendarDay(visit.at).add(const Duration(hours: 7));
+    if (before.isBefore(morning)) before = morning;
+    if (before.isAfter(visit.at)) before = visit.at;
+    if (before.isAfter(now)) {
+      plan.add(
+        Reminder(
+          id: _visitBase + (visit.id % 5000) * 2 + 1,
+          at: before,
+          title: '오늘 병원 가는 날이에요',
+          body: '${clockText(visit.at)} ${visit.place}.$memo 늦지 않게 챙겨요.',
+        ),
+      );
+    }
   }
   return plan;
 }

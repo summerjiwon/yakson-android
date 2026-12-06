@@ -8,6 +8,7 @@ import 'boogi.dart';
 import 'boogi_ui.dart';
 import 'dose.dart';
 import 'tokens.dart';
+import 'weather.dart';
 
 /// A place 부기 can stand in: a background cut, unchanged, from 부산시's
 /// 「부기 구군 응용동작」.
@@ -115,6 +116,8 @@ class BoogiStage extends StatefulWidget {
     this.onScene,
     this.listening = false,
     this.speak,
+    this.weather,
+    this.onWeather,
   });
 
   final double height;
@@ -148,6 +151,11 @@ class BoogiStage extends StatefulWidget {
 
   /// The phone is listening for "부기야".
   final bool listening;
+
+  /// Today's weather: rain or snow falls on the stage, and the clock row
+  /// shows it. Tapping it has 부기 read the weather.
+  final Weather? weather;
+  final VoidCallback? onWeather;
 
   @override
   State<BoogiStage> createState() => _BoogiStageState();
@@ -681,6 +689,19 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                 ),
               ),
             ),
+            if (widget.weather?.kind case final WeatherKind kind
+                when kind != WeatherKind.clear)
+              IgnorePointer(
+                child: ColoredBox(
+                  color: switch (kind) {
+                    WeatherKind.storm => const Color(0x5532404F),
+                    WeatherKind.rain => const Color(0x40566573),
+                    WeatherKind.snow => const Color(0x33DCE6F0),
+                    WeatherKind.fog => const Color(0x55E8ECEF),
+                    _ => const Color(0x26707C88),
+                  },
+                ),
+              ),
             IgnorePointer(
               child: AnimatedBuilder(
                 animation: Listenable.merge([_sky, _gull]),
@@ -690,6 +711,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                     night: night,
                     gull: _gull.isAnimating ? _gull.value : null,
                     gullTop: _gullTop,
+                    weather: widget.weather?.kind,
                   ),
                 ),
               ),
@@ -864,46 +886,94 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       ])
         Shadow(color: halo, offset: offset, blurRadius: 3),
     ];
+    final weather = widget.weather;
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.3,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 6, 18, 0),
-        child: Semantics(
-          label:
-              '지금 ${clockText(now)}, ${now.month}월 ${now.day}일 '
-              '${_weekdays[now.weekday - 1]}요일',
-          excludeSemantics: true,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              Text(
-                clockText(now),
-                style: type(
-                  24,
-                  w: FontWeight.w800,
-                  c: ink,
-                ).copyWith(shadows: shadows),
-              ),
-              const SizedBox(width: 8),
-              Flexible(
-                child: Text(
-                  '${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일'
-                  ' · ${phase.label}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: type(
-                    15,
-                    w: FontWeight.w700,
-                    c: ink,
-                  ).copyWith(shadows: shadows),
+        padding: EdgeInsets.fromLTRB(18, weather == null ? 6 : 2, 12, 0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Expanded(
+              child: Semantics(
+                label:
+                    '지금 ${clockText(now)}, ${now.month}월 ${now.day}일 '
+                    '${_weekdays[now.weekday - 1]}요일',
+                excludeSemantics: true,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      clockText(now),
+                      style: type(
+                        24,
+                        w: FontWeight.w800,
+                        c: ink,
+                      ).copyWith(shadows: shadows),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        '${now.month}월 ${now.day}일 '
+                        '${_weekdays[now.weekday - 1]}요일'
+                        '${weather == null ? ' · ${phase.label}' : ''}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: type(
+                          15,
+                          w: FontWeight.w700,
+                          c: ink,
+                        ).copyWith(shadows: shadows),
+                      ),
+                    ),
+                  ],
                 ),
               ),
-            ],
-          ),
+            ),
+            if (weather != null)
+              _pill(
+                label:
+                    '오늘 날씨 ${weather.kind.label}, ${weather.temp.round()}도. '
+                    '누르면 부기가 알려 줘요',
+                onTap: () {
+                  _lastTouch = DateTime.now();
+                  widget.onWeather?.call();
+                },
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      _weatherIcon(weather.kind, night),
+                      size: 22,
+                      color: _weatherColor(weather.kind),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(weather.short, style: type(16, w: FontWeight.w800)),
+                  ],
+                ),
+              ),
+          ],
         ),
       ),
     );
   }
+
+  static IconData _weatherIcon(WeatherKind kind, bool night) => switch (kind) {
+    WeatherKind.clear =>
+      night ? Icons.nightlight_round : Icons.wb_sunny_rounded,
+    WeatherKind.cloudy => Icons.cloud_rounded,
+    WeatherKind.fog => Icons.foggy,
+    WeatherKind.rain => Icons.umbrella_rounded,
+    WeatherKind.snow => Icons.ac_unit_rounded,
+    WeatherKind.storm => Icons.thunderstorm_rounded,
+  };
+
+  static Color _weatherColor(WeatherKind kind) => switch (kind) {
+    WeatherKind.clear => const Color(0xFFF2A100),
+    WeatherKind.rain || WeatherKind.storm => const Color(0xFF2F6FD6),
+    WeatherKind.snow => const Color(0xFF5AA9E6),
+    _ => const Color(0xFF6B7785),
+  };
 
   Widget _bubble() {
     final text = _text;
@@ -1509,12 +1579,19 @@ class _SkyPainter extends CustomPainter {
     required this.night,
     required this.gull,
     required this.gullTop,
+    this.weather,
   });
 
   final double time;
   final bool night;
   final double? gull;
   final double gullTop;
+  final WeatherKind? weather;
+
+  static final _drops = List.generate(70, (i) {
+    final random = math.Random(i * 104729);
+    return (random.nextDouble(), random.nextDouble(), .7 + random.nextDouble());
+  });
 
   static final _stars = List.generate(26, (i) {
     final random = math.Random(i * 7919);
@@ -1525,8 +1602,14 @@ class _SkyPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
+    final grey =
+        weather != null &&
+        weather != WeatherKind.clear &&
+        weather != WeatherKind.snow;
     final cloud = Paint()
-      ..color = Colors.white.withValues(alpha: night ? .3 : .92);
+      ..color = grey
+          ? const Color(0xFFB8C2CC).withValues(alpha: night ? .45 : .95)
+          : Colors.white.withValues(alpha: night ? .3 : .92);
     for (final (top, width, speed, offset) in [
       (.012, 70.0, 1.25, .0),
       (.05, 110.0, .85, .4),
@@ -1535,7 +1618,7 @@ class _SkyPainter extends CustomPainter {
       final x = ((time * speed + offset) % 1) * (w + 2 * width) - width;
       _cloud(canvas, Offset(x, h * top), width, cloud);
     }
-    if (night) {
+    if (night && (weather == null || weather == WeatherKind.clear)) {
       final star = Paint()..color = Colors.white;
       for (final (x, y, phase) in _stars) {
         star.color = Colors.white.withValues(
@@ -1553,8 +1636,33 @@ class _SkyPainter extends CustomPainter {
       );
       canvas.restore();
     }
+    switch (weather) {
+      case WeatherKind.rain || WeatherKind.storm:
+        final rain = Paint()
+          ..color = const Color(0xFFDDE8F5).withValues(alpha: .75)
+          ..strokeWidth = 1.6
+          ..strokeCap = StrokeCap.round;
+        for (final (x, y, speed) in _drops) {
+          final fall = (y + time * 60 * speed * 1.1) % 1;
+          final top = Offset(x * w + fall * 18, fall * (h + 40) - 20);
+          canvas.drawLine(top, top.translate(-4, 16), rain);
+        }
+      case WeatherKind.snow:
+        final snow = Paint()..color = Colors.white.withValues(alpha: .9);
+        for (final (x, y, speed) in _drops) {
+          final fall = (y + time * 6 * speed) % 1;
+          final sway = math.sin((time * 20 + x) * 6.28) * 10;
+          canvas.drawCircle(
+            Offset(x * w + sway, fall * (h + 20) - 10),
+            1.6 + speed,
+            snow,
+          );
+        }
+      default:
+        break;
+    }
     final g = gull;
-    if (g != null && !night) {
+    if (g != null && !night && !(weather?.wet ?? false)) {
       final at = Offset(-60 + g * (w + 120), h * gullTop - 70 * g);
       final flap = math.sin(g * 120) * 4;
       final wing = Path()
@@ -1588,5 +1696,8 @@ class _SkyPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_SkyPainter old) =>
-      old.time != time || old.night != night || old.gull != gull;
+      old.time != time ||
+      old.night != night ||
+      old.gull != gull ||
+      old.weather != weather;
 }
