@@ -12,6 +12,8 @@ import 'package:shared_preferences_platform_interface/shared_preferences_async_p
 import 'package:yakson_care/boogi.dart';
 import 'package:yakson_care/boogi_3d.dart';
 import 'package:yakson_care/dose.dart';
+import 'package:yakson_care/family_care.dart';
+import 'package:yakson_care/family_ui.dart';
 import 'package:yakson_care/health.dart';
 import 'package:yakson_care/main.dart';
 import 'package:yakson_care/preferences.dart';
@@ -35,6 +37,40 @@ class FakeReminders implements Reminders {
   @override
   Future<bool> openedFromCall() async => launched;
 }
+
+/// Records into memory and remembers what was played.
+class FakeVoiceNotes implements VoiceNoteDevice {
+  final played = <String>[];
+  final deleted = <String>[];
+  bool recording = false;
+  int made = 0;
+
+  @override
+  bool get available => true;
+
+  @override
+  Future<bool> start() async => recording = true;
+
+  @override
+  Future<String?> stop() async {
+    recording = false;
+    return '/notes/${++made}.m4a';
+  }
+
+  @override
+  Future<void> play(String path) async => played.add(path);
+
+  @override
+  Future<void> stopPlaying() async {}
+
+  @override
+  Future<void> delete(String path) async => deleted.add(path);
+}
+
+/// A 1x1 PNG, so photos decode in tests.
+final png = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+);
 
 http.Response gemini(String text) => http.Response.bytes(
   utf8.encode(
@@ -108,12 +144,27 @@ void main() {
   setUp(weatherAsked.clear);
   var sky = forecast(1, 8, 12, 4, 10);
   setUp(() => sky = forecast(1, 8, 12, 4, 10));
+  final cared = <http.Request>[];
+  setUp(cared.clear);
+  var notes = FakeVoiceNotes();
+  setUp(() => notes = FakeVoiceNotes());
+  http.Response careAnswer(http.Request request) => http.Response.bytes(
+    utf8.encode(
+      request.url.path.endsWith('boogi_care_link')
+          ? jsonEncode({'id': 'row-1', 'secret': 'phone-secret'})
+          : request.url.path.endsWith('boogi_care_sync')
+          ? 'true'
+          : '{"id":"n1"}',
+    ),
+    200,
+  );
 
   Future<void> open(
     WidgetTester tester, {
     DialPhone? dial,
     bool useCurrentView = false,
     DateTime Function()? clock,
+    PickImage? pick,
   }) async {
     if (!useCurrentView) {
       tester.view.devicePixelRatio = 1;
@@ -140,7 +191,14 @@ void main() {
           requests.add(request);
           return answer(request);
         }),
-        pickImage: (_) async => Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1]),
+        pickImage:
+            pick ??
+            (_) async => Uint8List.fromList([0xFF, 0xD8, 0xFF, 0xE0, 1]),
+        careClient: MockClient((request) async {
+          cared.add(request);
+          return careAnswer(request);
+        }),
+        voiceNotes: notes,
         share: (file, json) async => shared.add(json),
         rankingClient: MockClient((request) async {
           ranked.add(request);
@@ -364,6 +422,160 @@ void main() {
     );
     return prefs;
   }
+
+  testWidgets(
+    'a medicine photo shows when registering, in the pillbox and at dose time',
+    (tester) async {
+      await open(tester, pick: (_) async => png);
+      await tap(tester, '약 등록하기');
+      await tester.enterText(find.byType(TextFormField).first, '사진 약');
+      await tap(tester, '복용 시간 추가');
+      await tap(tester, '확인');
+      await tap(tester, '사진 찍기');
+      expect(find.byType(MedicinePhoto), findsOneWidget);
+      expect(find.text('다시 찍기'), findsOneWidget);
+      await tap(tester, '약 저장');
+
+      final saved = await MedicinePhotos().read();
+      expect(saved.values.single, png);
+
+      await tap(tester, '약 먹었어요');
+      final dialog = find.byType(AlertDialog);
+      expect(
+        find.descendant(of: dialog, matching: find.byType(MedicinePhoto)),
+        findsOneWidget,
+      );
+      final taken = find.descendant(of: dialog, matching: find.text('먹었어요'));
+      await tester.ensureVisible(taken);
+      await tester.tap(taken);
+      await tester.pumpAndSettle();
+
+      await tap(tester, '내 약통');
+      await reveal(tester, find.byType(MedicinePhoto));
+      expect(find.byType(MedicinePhoto), findsOneWidget);
+      await tester.tap(find.byType(MedicinePhoto));
+      await tester.pumpAndSettle();
+      expect(find.text('닫기'), findsOneWidget);
+      await tap(tester, '닫기');
+
+      await tap(tester, '약 정보 수정');
+      await tap(tester, '사진 지우기');
+      await tap(tester, '약 저장');
+      expect(await MedicinePhotos().read(), isEmpty);
+    },
+  );
+
+  testWidgets('a family voice message plays after 부기 calls', (tester) async {
+    await oneMedicine(minute: 600);
+    var clock = now;
+    await open(tester, clock: () => clock);
+    await tap(tester, '가족 화면');
+    await tap(tester, '가족 목소리 남기기\n부기 전화 때 들려 드려요');
+    await tester.enterText(find.byType(TextField).first, '손녀 지민');
+    await tap(tester, '녹음 시작');
+    expect(notes.recording, isTrue);
+    await tester.pump(const Duration(seconds: 2));
+    await tap(tester, '녹음 끝내기 (2초)\n다 말했으면 눌러 주세요');
+    expect(find.text('손녀 지민의 목소리'), findsOneWidget);
+    await tap(tester, '들어 보기');
+    expect(notes.played, ['/notes/1.m4a']);
+    await tap(tester, '뒤로');
+    await reveal(tester, find.text('가족 목소리 1개 · 듣기·추가\n부기 전화 때 들려 드려요'));
+    await tap(tester, '어르신 화면');
+
+    clock = DateTime(2026, 12, 2, 10, 0);
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.text('받으면 손녀 지민의 목소리도 들려 드려요'), findsOneWidget);
+    await tap(tester, '받기');
+    expect(notes.played, ['/notes/1.m4a', '/notes/1.m4a']);
+    expect(find.text('손녀 지민의 목소리 메시지'), findsOneWidget);
+    await tap(tester, '다시 듣기');
+    expect(notes.played.length, 3);
+    await tap(tester, '먹었어요');
+    expect((await VoiceNoteBook.read()).turn, 1);
+  });
+
+  testWidgets('family alerts: set up, test, help, pain words and unsure', (
+    tester,
+  ) async {
+    final calls = <String>[];
+    await oneMedicine();
+    await open(
+      tester,
+      dial: (number) async {
+        calls.add(number);
+        return true;
+      },
+    );
+    await tap(tester, '도와주세요\n119 전화');
+    expect(
+      cared,
+      isEmpty,
+      reason: 'nothing is sent before the family turns it on',
+    );
+
+    await tap(tester, '가족 화면');
+    await tap(tester, '안심 알림 켜기');
+    await tester.enterText(find.byType(TextField).first, '할머니');
+    await tap(tester, '안심 알림 켜기');
+    final link = await CareLink.read();
+    expect(link!.callName, '할머니');
+    expect(link.watched, isTrue);
+    expect(validCareTopic(link.topic), isTrue);
+    expect(find.text(link.topic), findsOneWidget);
+    expect(cared.first.url.path, '/rest/v1/rpc/boogi_care_link');
+
+    await tap(tester, '시험 알림 보내기');
+    final test = cared.lastWhere((request) => request.url.host == 'ntfy.sh');
+    final sent = jsonDecode(test.body) as Map<String, dynamic>;
+    expect(sent['topic'], link.topic);
+    expect(sent['title'], '부기 안심 알림이 연결됐어요');
+    expect(find.text('보냈어요. 가족 휴대폰에 알림이 왔는지 확인해 주세요.'), findsOneWidget);
+    await tap(tester, '뒤로');
+    expect(find.text('안심 알림 설정'), findsOneWidget);
+    await tap(tester, '어르신 화면');
+
+    final syncs = cared.where((r) => r.url.path.endsWith('boogi_care_sync'));
+    expect(syncs, isNotEmpty);
+    final body = jsonDecode(syncs.last.body) as Map<String, dynamic>;
+    expect(body['p_secret'], 'phone-secret');
+    expect(jsonEncode(body), isNot(contains('혈압약')));
+    expect((body['p_slots'] as List).first, containsPair('label', '오전 8:30'));
+
+    cared.clear();
+    await tap(tester, '도와주세요\n119 전화');
+    expect(calls, ['119', '119']);
+    final help = jsonDecode(cared.single.body) as Map<String, dynamic>;
+    expect(help['title'], '할머니께서 도와주세요를 누르셨어요');
+    expect(help['priority'], 5);
+
+    cared.clear();
+    heard.add('부기야 가슴이 아파');
+    await tap(tester, '부기야');
+    final pain =
+        jsonDecode(cared.firstWhere((r) => r.url.host == 'ntfy.sh').body)
+            as Map<String, dynamic>;
+    expect(pain['title'], '할머니께서 아프다고 하셨어요');
+    expect(pain['message'], contains('가슴이 아파'));
+    await tap(tester, '취소');
+
+    cared.clear();
+    await tap(tester, '약 먹었어요');
+    await tap(tester, '기억이 안 나요');
+    final unsure =
+        jsonDecode(cared.firstWhere((r) => r.url.host == 'ntfy.sh').body)
+            as Map<String, dynamic>;
+    expect(unsure['message'], startsWith('오전 8:30 약이에요'));
+    expect(jsonEncode(unsure), isNot(contains('혈압약')));
+    await tap(tester, '확인');
+
+    await tap(tester, '가족 화면');
+    await tap(tester, '안심 알림 설정');
+    await tap(tester, '안심 알림 끄기');
+    expect(await CareLink.read(), isNull);
+    expect(cared.last.url.path, '/rest/v1/rpc/boogi_care_unlink');
+  });
 
   testWidgets('taking a dose pays coins and 부기 praises aloud', (tester) async {
     final prefs = await oneMedicine();

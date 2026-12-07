@@ -1,10 +1,12 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import 'boogi.dart';
 import 'boogi_ui.dart';
 import 'dose.dart';
+import 'family_ui.dart';
 import 'health.dart';
 import 'interactions.dart';
 import 'tokens.dart';
@@ -468,9 +470,13 @@ class MedicineList extends StatelessWidget {
     required this.onStop,
     required this.onSettings,
     this.extra = const [],
+    this.photos = const {},
   });
 
   final List<Medicine> medicines;
+
+  /// Photos by medicine id.
+  final Map<int, Uint8List> photos;
   final VoidCallback onAdd;
   final ValueChanged<Medicine> onEdit;
   final ValueChanged<Medicine> onStop;
@@ -506,6 +512,10 @@ class MedicineList extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (photos[medicine.id] case final Uint8List photo) ...[
+                MedicinePhoto(photo, name: medicine.name, height: 140),
+                const SizedBox(height: 10),
+              ],
               Text(medicine.name, style: type(24, w: FontWeight.w800)),
               const SizedBox(height: 6),
               Text(
@@ -562,6 +572,10 @@ class FamilyPage extends StatelessWidget {
     required this.onSettings,
     this.cautions = const [],
     this.onReport,
+    this.careOn = false,
+    this.notes = 0,
+    this.onCare,
+    this.onNotes,
   });
 
   final String name;
@@ -569,6 +583,18 @@ class FamilyPage extends StatelessWidget {
   final DoseBook book;
   final HealthLog health;
   final VoidCallback onSettings;
+
+  /// Whether alerts to the family's phones are on.
+  final bool careOn;
+
+  /// How many family voice messages are saved.
+  final int notes;
+
+  /// Opens the family alert setup.
+  final VoidCallback? onCare;
+
+  /// Opens the family voice messages.
+  final VoidCallback? onNotes;
 
   /// Medicines taken together that a pharmacist should look at.
   final List<Caution> cautions;
@@ -683,6 +709,46 @@ class FamilyPage extends StatelessWidget {
                       style: type(18, c: YaksonColor.body),
                     ),
                   ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
+        if (onCare != null || onNotes != null) ...[
+          CardSurface(
+            color: YaksonColor.brandSubtle,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('멀리서도 함께해요', style: type(22, w: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text(
+                  careOn
+                      ? '안심 알림 켜짐: 약을 놓치거나 도움이 필요하면 가족 휴대폰으로 알려요.'
+                      : '안심 알림을 켜면 약을 2시간 넘게 놓치거나 도와주세요를 누를 때 가족 휴대폰으로 알려요.',
+                  style: type(18, c: YaksonColor.body),
+                ),
+                if (onCare case final VoidCallback care) ...[
+                  const SizedBox(height: 10),
+                  YaksonButton(
+                    careOn ? '안심 알림 설정' : '안심 알림 켜기',
+                    minHeight: 60,
+                    size: 19,
+                    onPressed: care,
+                  ),
+                ],
+                if (onNotes case final VoidCallback open) ...[
+                  const SizedBox(height: 8),
+                  YaksonButton(
+                    notes == 0 ? '가족 목소리 남기기' : '가족 목소리 $notes개 · 듣기·추가',
+                    subtitle: '부기 전화 때 들려 드려요',
+                    minHeight: 60,
+                    size: 19,
+                    background: YaksonColor.surface,
+                    foreground: YaksonColor.brandStrong,
+                    onPressed: open,
+                  ),
+                ],
               ],
             ),
           ),

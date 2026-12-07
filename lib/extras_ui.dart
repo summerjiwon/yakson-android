@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
@@ -6,6 +7,7 @@ import 'ai.dart';
 import 'boogi.dart';
 import 'boogi_ui.dart';
 import 'dose.dart';
+import 'family_ui.dart';
 import 'interactions.dart';
 import 'ranking.dart';
 import 'tokens.dart';
@@ -19,11 +21,19 @@ class BoogiCallScreen extends StatefulWidget {
     required this.medicines,
     required this.time,
     this.onRing,
+    this.photos = const [],
+    this.noteLabel,
   });
 
   final String name;
   final String medicines;
   final String time;
+
+  /// Photos of the medicines to take, with their names.
+  final List<(String, Uint8List)> photos;
+
+  /// Who left a voice message that plays after answering.
+  final String? noteLabel;
 
   /// Called when the screen opens and every few seconds while it rings.
   final VoidCallback? onRing;
@@ -142,6 +152,36 @@ class _BoogiCallScreenState extends State<BoogiCallScreen>
                         textAlign: TextAlign.center,
                         style: type(20, c: YaksonColor.secondary),
                       ),
+                      if (widget.photos.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Wrap(
+                          alignment: WrapAlignment.center,
+                          spacing: 10,
+                          runSpacing: 10,
+                          children: [
+                            for (final (name, photo) in widget.photos)
+                              MedicinePhoto(
+                                photo,
+                                name: name,
+                                height: widget.photos.length == 1 ? 150 : 110,
+                                width: widget.photos.length == 1 ? 220 : 130,
+                                zoom: false,
+                              ),
+                          ],
+                        ),
+                      ],
+                      if (widget.noteLabel case final String label) ...[
+                        const SizedBox(height: 10),
+                        Text(
+                          '받으면 $label의 목소리도 들려 드려요',
+                          textAlign: TextAlign.center,
+                          style: type(
+                            19,
+                            w: FontWeight.w700,
+                            c: YaksonColor.boogiText,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 32),
                       Wrap(
                         alignment: WrapAlignment.center,

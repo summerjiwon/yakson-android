@@ -16,6 +16,9 @@ import 'boogi.dart';
 import 'boogi_ui.dart';
 import 'dose.dart';
 import 'extras_ui.dart';
+import 'family_care.dart';
+import 'family_device.dart';
+import 'family_ui.dart';
 import 'forms.dart';
 import 'health.dart';
 import 'health_ui.dart';
@@ -55,6 +58,8 @@ class YaksonApp extends StatelessWidget {
     this.share,
     this.rankingClient,
     this.weatherClient,
+    this.careClient,
+    this.voiceNotes,
   });
 
   final DateTime Function() now;
@@ -79,6 +84,12 @@ class YaksonApp extends StatelessWidget {
 
   /// Reads the weather. Defaults to a plain HTTP client.
   final http.Client? weatherClient;
+
+  /// Sends family alerts. Defaults to a plain HTTP client.
+  final http.Client? careClient;
+
+  /// Records and plays family voice messages. Defaults to the device.
+  final VoiceNoteDevice? voiceNotes;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -116,6 +127,8 @@ class YaksonApp extends StatelessWidget {
       share: share,
       rankingClient: rankingClient,
       weatherClient: weatherClient,
+      careClient: careClient,
+      voiceNotes: voiceNotes,
     ),
   );
 }
@@ -132,6 +145,8 @@ class _Home extends StatefulWidget {
     required this.share,
     required this.rankingClient,
     required this.weatherClient,
+    required this.careClient,
+    required this.voiceNotes,
   });
 
   final DateTime Function() now;
@@ -144,6 +159,8 @@ class _Home extends StatefulWidget {
   final ShareReport? share;
   final http.Client? rankingClient;
   final http.Client? weatherClient;
+  final http.Client? careClient;
+  final VoiceNoteDevice? voiceNotes;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -198,6 +215,25 @@ class _HomeState extends State<_Home> {
   bool _weatherBusy = false;
   late final http.Client _weatherHttp = widget.weatherClient ?? http.Client();
 
+  /// Medicine photos by medicine id, kept on the phone.
+  final _photoStore = MedicinePhotos();
+  Map<int, Uint8List> _photos = {};
+
+  /// Family voice messages that play after 부기's call.
+  VoiceNoteBook _notes = const VoiceNoteBook();
+  late final VoiceNoteDevice _noteDevice =
+      widget.voiceNotes ?? DeviceVoiceNotes();
+
+  /// Alerts to the family's phones, when they turned them on.
+  CareLink? _careLink;
+  late final _careAlerts = CareAlerts(widget.careClient ?? http.Client());
+
+  /// What the server was last told, and when, so it is told only changes
+  /// and a heartbeat every 15 minutes.
+  String? _careSent;
+  DateTime? _careSentAt;
+  bool _careBusy = false;
+
   /// Dose keys whose time already arrived, so 부기 calls only once per dose.
   final _seen = <String>{};
 
@@ -241,6 +277,64 @@ class _HomeState extends State<_Home> {
     unawaited(_syncReminders());
     unawaited(_pushRank());
     unawaited(_readWeather());
+    unawaited(_syncCare());
+  }
+
+  /// Tells the server today's dose times when they changed, and that the
+  /// app is open every 15 minutes, so it can tell the family about a missed
+  /// dose or a quiet day. Never shows an error: it tries again later.
+  Future<void> _syncCare() async {
+    var link = _careLink;
+    if (link == null || _careBusy || !_loaded) return;
+    final now = widget.now();
+    final slots = careSlots(_book, now);
+    final sent =
+        '${link.callName}|${slots.map((slot) => '${slot.key}${slot.done ? 1 : 0}').join(',')}';
+    final fresh =
+        _careSentAt != null &&
+        now.difference(_careSentAt!) < const Duration(minutes: 15);
+    if (link.watched && sent == _careSent && (fresh || !_resumed)) return;
+    if (!link.watched && fresh) return;
+    _careBusy = true;
+    try {
+      if (!link.watched) {
+        _careSentAt = now;
+        link = await _careAlerts.watch(link);
+        await CareLink.write(link);
+        if (!mounted) return;
+        setState(() => _careLink = link);
+      }
+      await _careAlerts.sync(link, slots, now);
+      _careSent = sent;
+      _careSentAt = now;
+    } on Object {
+      _careSentAt = now;
+    } finally {
+      _careBusy = false;
+    }
+  }
+
+  /// Sends one alert to the family straight away, when alerts are on.
+  Future<void> _alertFamily(CareAlert alert, {String detail = ''}) async {
+    final link = _careLink;
+    if (link == null) return;
+    try {
+      await _careAlerts.send(link, alert, detail: detail);
+    } on Object {
+      // The call to 119 or the guardian matters more; say nothing.
+    }
+  }
+
+  /// Plays the next family voice message, if any.
+  Future<void> _playNote(VoiceNote note) async {
+    _speaking = true;
+    try {
+      await _noteDevice.play(note.path);
+    } on Object {
+      // A missing file just means no message this time.
+    } finally {
+      _speaking = false;
+    }
   }
 
   /// Reads the weather when it is older than 30 minutes. A failure keeps
@@ -482,6 +576,8 @@ class _HomeState extends State<_Home> {
             name: _displayName,
             medicines: names,
             time: clockText(doses.first.due),
+            photos: _dosePhotos(doses),
+            noteLabel: _notes.current?.label,
             onRing: () => unawaited(
               _speak(
                 rings++ == 0
@@ -530,6 +626,7 @@ class _HomeState extends State<_Home> {
         _loaded = true;
       });
       _seen.addAll(_due(widget.now()).map((dose) => dose.key));
+      unawaited(_loadFamily());
       unawaited(_syncReminders());
       unawaited(_pushRank());
       unawaited(_readWeather());
@@ -544,6 +641,25 @@ class _HomeState extends State<_Home> {
     } on Object {
       if (mounted) setState(() => _loadFailed = true);
     }
+  }
+
+  /// Photos, voice messages and family alerts live outside the main data,
+  /// so a problem with them never stops the app from opening.
+  Future<void> _loadFamily() async {
+    final photos = await _photoStore.read().catchError(
+      (_) => <int, Uint8List>{},
+    );
+    final notes = await VoiceNoteBook.read().catchError(
+      (_) => const VoiceNoteBook(),
+    );
+    final care = await CareLink.read().catchError((_) => null);
+    if (!mounted) return;
+    setState(() {
+      _photos = photos;
+      _notes = notes;
+      _careLink = care;
+    });
+    unawaited(_syncCare());
   }
 
   Future<void> _speak(String text) async {
@@ -619,7 +735,14 @@ class _HomeState extends State<_Home> {
       '초기화',
     );
     if (!reset || !mounted) return;
-    final saved = await _write(() => _prefs.reset(section), () {});
+    final saved = await _write(() async {
+      await _prefs.reset(section);
+      if (section == DataSection.medication) {
+        for (final id in _photos.keys.toList()) {
+          await _photoStore.write(id, null);
+        }
+      }
+    }, () {});
     if (saved && mounted) await _load();
   }
 
@@ -635,6 +758,7 @@ class _HomeState extends State<_Home> {
       if (!mounted) return false;
       setState(apply);
       unawaited(_syncReminders());
+      unawaited(_syncCare());
       return true;
     } on Object {
       if (mounted) _notice('저장할 수 없어요. 다시 시도해 주세요.');
@@ -728,7 +852,10 @@ class _HomeState extends State<_Home> {
               : '${guardian.label}에게 전화',
           onAdd: _editMedicine,
           onGuardian: _guardianAction,
-          onEmergency: () => _call(_emergencyNumber),
+          onEmergency: () {
+            unawaited(_alertFamily(CareAlert.help));
+            unawaited(_call(_emergencyNumber));
+          },
           onRecord: _record,
           boogi: _boogi,
           line: line,
@@ -776,11 +903,30 @@ class _HomeState extends State<_Home> {
           builder: (_) => MedicineForm(
             medicine: medicine,
             now: widget.now,
-            onSave: (draft) async {
+            photo: medicine == null ? null : _photos[medicine.id],
+            pickPhoto: _pickPhoto,
+            onSave: (draft, photo) async {
               final before = checkInteractions(_book.medicines).length;
+              final id = medicine?.id ?? _book.nextId;
               final saved = await _saveBook(
                 _book.saveMedicine(draft, widget.now(), previous: medicine),
               );
+              if (saved && photo != null) {
+                try {
+                  await _photoStore.write(id, photo.bytes);
+                  if (mounted) {
+                    setState(() {
+                      if (photo.bytes case final Uint8List bytes) {
+                        _photos = {..._photos, id: bytes};
+                      } else {
+                        _photos = {..._photos}..remove(id);
+                      }
+                    });
+                  }
+                } on Object {
+                  if (mounted) _notice('약은 저장했지만 사진은 저장하지 못했어요.');
+                }
+              }
               if (saved) {
                 WidgetsBinding.instance.addPostFrameCallback(
                   (_) => unawaited(_warnInteractions(before)),
@@ -896,11 +1042,30 @@ class _HomeState extends State<_Home> {
     }
   }
 
+  /// Photos of the medicines in [doses], once each.
+  List<(String, Uint8List)> _dosePhotos(List<Dose> doses) => [
+    for (final id in {for (final dose in doses) dose.medicineId})
+      if (_photos[id] case final Uint8List photo)
+        (doses.firstWhere((dose) => dose.medicineId == id).name, photo),
+  ];
+
   /// Asks whether the medicine was taken: yes, not yet, or can't remember.
   Future<void> _record(List<Dose> doses, {bool call = false}) async {
     if (_dialogOpen) return;
     final names = doses.map((dose) => dose.name).join(', ');
-    if (call) unawaited(_speak('$_displayName, $names 드실 시간이에요.'));
+    final note = call ? _notes.current : null;
+    if (call) {
+      unawaited(
+        _speak('$_displayName, $names 드실 시간이에요.').then((_) async {
+          if (note != null) await _playNote(note);
+        }),
+      );
+    }
+    if (note != null) {
+      final next = _notes.played();
+      _notes = next;
+      unawaited(next.write().catchError((_) {}));
+    }
     _dialogOpen = true;
     final (Dose, _Answer)? answer;
     try {
@@ -920,7 +1085,8 @@ class _HomeState extends State<_Home> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Center(child: boogiPicture(BoogiArt.hello.asset, 110)),
+              if (_dosePhotos(doses).isEmpty)
+                Center(child: boogiPicture(BoogiArt.hello.asset, 110)),
               const SizedBox(height: 8),
               Text(
                 call
@@ -928,8 +1094,41 @@ class _HomeState extends State<_Home> {
                     : clockText(doses.first.due),
                 style: type(18, c: YaksonColor.secondary),
               ),
+              if (note != null) ...[
+                const SizedBox(height: 8),
+                CardSurface(
+                  color: YaksonColor.boogiSubtle,
+                  radius: 18,
+                  padding: const EdgeInsets.fromLTRB(14, 8, 8, 8),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${note.label}의 목소리 메시지',
+                          style: type(
+                            18,
+                            w: FontWeight.w700,
+                            c: YaksonColor.boogiText,
+                          ),
+                        ),
+                      ),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(56, 56),
+                        ),
+                        onPressed: () => unawaited(_playNote(note)),
+                        child: const Text('다시 듣기'),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               for (final dose in doses) ...[
                 const SizedBox(height: 12),
+                if (_photos[dose.medicineId] case final Uint8List photo) ...[
+                  MedicinePhoto(photo, name: dose.name, height: 170),
+                  const SizedBox(height: 8),
+                ],
                 Text(dose.name, style: type(22, w: FontWeight.w800)),
                 if (dose.note.isNotEmpty) Text(dose.note),
                 const SizedBox(height: 8),
@@ -1025,6 +1224,9 @@ class _HomeState extends State<_Home> {
           return;
         }
         if (!await _saveBook(book) || !mounted) return;
+        unawaited(
+          _alertFamily(CareAlert.unsure, detail: clockText(selected.due)),
+        );
         await _unsureAdvice(selected.name);
     }
   }
@@ -1325,6 +1527,12 @@ class _HomeState extends State<_Home> {
           ),
         );
       case VoiceCommand.emergency:
+        unawaited(
+          _alertFamily(
+            CareAlert.pain,
+            detail: heard.trim().characters.take(30).toString(),
+          ),
+        );
         unawaited(_speak('119에 전화할까요?'));
         if (await _ask(
               '119에 전화할까요?',
@@ -1466,6 +1674,20 @@ class _HomeState extends State<_Home> {
         ),
       ),
     );
+  }
+
+  /// A smaller photo of one medicine, enough to recognise the pill.
+  Future<Uint8List?> _pickPhoto(ImageSource source) async {
+    final pick = widget.pickImage;
+    if (pick != null) return pick(source);
+    _awayForTask = true;
+    final file = await ImagePicker().pickImage(
+      source: source,
+      maxWidth: 900,
+      maxHeight: 900,
+      imageQuality: 70,
+    );
+    return file?.readAsBytes();
   }
 
   Future<Uint8List?> _pick(ImageSource source) async {
@@ -2252,6 +2474,90 @@ class _HomeState extends State<_Home> {
     );
   }
 
+  /// The family turns alerts to their phones on or off.
+  Future<void> _openCare() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => CarePage(
+        link: _careLink,
+        onConnect: (callName) async {
+          var link = CareLink(topic: newCareTopic(), callName: callName);
+          try {
+            link = await _careAlerts.watch(link);
+          } on Object {
+            // Alerts sent from the phone still work; the server row is
+            // made later.
+          }
+          try {
+            await CareLink.write(link);
+          } on Object {
+            if (mounted) _notice('저장할 수 없어요. 다시 시도해 주세요.');
+            return null;
+          }
+          if (!mounted) return null;
+          setState(() {
+            _careLink = link;
+            _careSent = null;
+            _careSentAt = null;
+          });
+          unawaited(_syncCare());
+          return link;
+        },
+        onTest: (link) async {
+          try {
+            await _careAlerts.send(link, CareAlert.test);
+            return true;
+          } on Object {
+            return false;
+          }
+        },
+        onDisconnect: (link) async {
+          try {
+            await _careAlerts.unwatch(link);
+          } on Object {
+            // The server forgets rows the app stops talking to.
+          }
+          try {
+            await CareLink.write(null);
+          } on Object {
+            if (mounted) _notice('저장할 수 없어요. 다시 시도해 주세요.');
+            return false;
+          }
+          if (mounted) setState(() => _careLink = null);
+          return true;
+        },
+        onShare: (text) async {
+          _awayForTask = true;
+          try {
+            await SharePlus.instance.share(ShareParams(text: text));
+          } on Object {
+            await Clipboard.setData(ClipboardData(text: text));
+            if (mounted) _notice('받는 방법을 복사했어요. 카톡에 붙여 넣어 보내 주세요.');
+          }
+        },
+      ),
+    ),
+  );
+
+  /// The family records messages for 부기's call.
+  Future<void> _openNotes() => Navigator.of(context).push<void>(
+    MaterialPageRoute(
+      builder: (_) => VoiceNotesPage(
+        book: _notes,
+        device: _noteDevice,
+        now: widget.now,
+        onChange: (book) async {
+          try {
+            await book.write();
+          } on Object {
+            return false;
+          }
+          if (mounted) setState(() => _notes = book);
+          return true;
+        },
+      ),
+    ),
+  );
+
   Future<void> _openShop() => Navigator.of(context).push<void>(
     MaterialPageRoute(
       builder: (_) => StatefulBuilder(
@@ -2909,6 +3215,10 @@ class _HomeState extends State<_Home> {
                       onSettings: _openSettings,
                       cautions: checkInteractions(_book.medicines),
                       onReport: _sendReport,
+                      careOn: _careLink != null,
+                      notes: _notes.notes.length,
+                      onCare: _openCare,
+                      onNotes: _openNotes,
                     )
                   : switch (_tab) {
                       0 => _home(now, today, upcoming, homeLine, guardian),
@@ -2952,6 +3262,7 @@ class _HomeState extends State<_Home> {
                       ),
                       _ => MedicineList(
                         medicines: _book.medicines,
+                        photos: _photos,
                         onAdd: _editMedicine,
                         onEdit: _editMedicine,
                         onStop: _stopMedicine,

@@ -1,6 +1,10 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 
 import 'dose.dart';
+import 'family_ui.dart';
 import 'preferences.dart';
 import 'tokens.dart';
 
@@ -42,17 +46,28 @@ class FormPage extends StatelessWidget {
   );
 }
 
+/// A change to a medicine's photo: null keeps it, `(bytes: null)` removes it.
+typedef PhotoEdit = ({Uint8List? bytes});
+
 class MedicineForm extends StatefulWidget {
   const MedicineForm({
     super.key,
     this.medicine,
     required this.now,
     required this.onSave,
+    this.photo,
+    this.pickPhoto,
   });
 
   final Medicine? medicine;
   final DateTime Function() now;
-  final Future<bool> Function(MedicineDraft) onSave;
+  final Future<bool> Function(MedicineDraft draft, PhotoEdit? photo) onSave;
+
+  /// The saved photo of this medicine, if there is one.
+  final Uint8List? photo;
+
+  /// Takes or chooses a photo. Without it the photo section is hidden.
+  final Future<Uint8List?> Function(ImageSource source)? pickPhoto;
 
   @override
   State<MedicineForm> createState() => _MedicineFormState();
@@ -67,8 +82,31 @@ class _MedicineFormState extends State<MedicineForm> {
       (id: schedule.id, minute: schedule.minute),
   ];
   late DateTime? _refill = widget.medicine?.refill;
+  late Uint8List? _photo = widget.photo;
+  bool _photoChanged = false;
+  String? _photoError;
   String? _timeError;
   bool _saving = false;
+
+  Future<void> _takePhoto(ImageSource source) async {
+    final pick = widget.pickPhoto;
+    if (pick == null) return;
+    final Uint8List? photo;
+    try {
+      photo = await pick(source);
+    } on Object {
+      if (mounted) {
+        setState(() => _photoError = '사진을 열 수 없어요. 카메라·사진 권한을 확인해 주세요.');
+      }
+      return;
+    }
+    if (photo == null || !mounted) return;
+    setState(() {
+      _photo = photo;
+      _photoChanged = true;
+      _photoError = null;
+    });
+  }
 
   Future<void> _pickRefill() async {
     final today = calendarDay(widget.now());
@@ -122,7 +160,7 @@ class _MedicineFormState extends State<MedicineForm> {
       note: _note.text.trim(),
       times: List.of(_times),
       refill: _refill,
-    ));
+    ), _photoChanged ? (bytes: _photo) : null);
     if (!mounted) return;
     if (saved) {
       Navigator.pop(context);
@@ -253,6 +291,57 @@ class _MedicineFormState extends State<MedicineForm> {
                 ),
             ],
           ),
+          if (widget.pickPhoto != null) ...[
+            const SizedBox(height: 18),
+            Text('약 사진 (선택)', style: type(22, w: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Text(
+              '알약이나 약 봉투를 찍어 두면 약 먹을 때 크게 보여 드려요.',
+              style: type(18, c: YaksonColor.secondary),
+            ),
+            const SizedBox(height: 8),
+            if (_photo case final Uint8List photo)
+              MedicinePhoto(
+                photo,
+                name: _name.text.trim().isEmpty ? '약' : _name.text.trim(),
+                height: 180,
+              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                TextButton(
+                  style: TextButton.styleFrom(minimumSize: const Size(56, 56)),
+                  onPressed: _saving
+                      ? null
+                      : () => _takePhoto(ImageSource.camera),
+                  child: Text(_photo == null ? '사진 찍기' : '다시 찍기'),
+                ),
+                TextButton(
+                  style: TextButton.styleFrom(minimumSize: const Size(56, 56)),
+                  onPressed: _saving
+                      ? null
+                      : () => _takePhoto(ImageSource.gallery),
+                  child: const Text('앨범에서 고르기'),
+                ),
+                if (_photo != null)
+                  TextButton(
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(56, 56),
+                    ),
+                    onPressed: _saving
+                        ? null
+                        : () => setState(() {
+                            _photo = null;
+                            _photoChanged = true;
+                          }),
+                    child: const Text('사진 지우기'),
+                  ),
+              ],
+            ),
+            if (_photoError case final String error)
+              Text(error, style: type(18, c: YaksonColor.dangerText)),
+          ],
           const SizedBox(height: 14),
           TextFormField(
             controller: _note,
