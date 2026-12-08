@@ -1434,6 +1434,17 @@ void main() {
       await tap(tester, '처방전 사진으로 등록\n약 봉지나 처방전을 찍으면 부기 AI가 읽어요');
       expect(find.text('부기 AI를 쓸까요?'), findsNothing);
       expect(find.text('처방전이나 약 봉투의 글자가 잘 보이게 찍어 주세요.'), findsOneWidget);
+      Navigator.of(tester.element(find.text('사진 찍기'))).pop();
+      await tester.pumpAndSettle();
+
+      // Turning it off in settings asks again next time.
+      await tap(tester, '설정');
+      await tap(tester, '부기 AI 그만 쓰기');
+      expect((await YaksonPreferences().read()).settings.aiAgreed, isFalse);
+      expect(find.text('부기 AI 그만 쓰기'), findsNothing);
+      await tap(tester, '뒤로');
+      await tap(tester, '처방전 사진으로 등록\n약 봉지나 처방전을 찍으면 부기 AI가 읽어요');
+      expect(find.text('부기 AI를 쓸까요?'), findsOneWidget);
     },
   );
 

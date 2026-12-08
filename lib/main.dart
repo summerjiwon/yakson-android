@@ -2804,6 +2804,11 @@ class _HomeState extends State<_Home> {
                 await _clearAiKey();
                 if (context.mounted) refresh(() {});
               },
+              onStopAi: () async {
+                await _saveSettings(_settings.copyWith(aiAgreed: false));
+                _notice('부기 AI를 껐어요. 다시 쓰면 그때 한 번 더 여쭤볼게요.');
+                if (context.mounted) refresh(() {});
+              },
               onNickname: () async {
                 await _editNickname();
                 if (context.mounted) refresh(() {});
@@ -2834,6 +2839,7 @@ class _HomeState extends State<_Home> {
     required VoidCallback onDistrict,
     required VoidCallback onAiKey,
     required VoidCallback onClearAi,
+    required VoidCallback onStopAi,
     required VoidCallback onNickname,
     required ValueChanged<bool> onRanking,
   }) => ListView(
@@ -3088,6 +3094,17 @@ class _HomeState extends State<_Home> {
                 background: YaksonColor.surface,
                 foreground: YaksonColor.dangerText,
                 onPressed: onClearAi,
+              ),
+            ],
+            if (_settings.aiAgreed && !_settings.hasAi) ...[
+              const SizedBox(height: 8),
+              YaksonButton(
+                '부기 AI 그만 쓰기',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.surface,
+                foreground: YaksonColor.dangerText,
+                onPressed: onStopAi,
               ),
             ],
           ],
