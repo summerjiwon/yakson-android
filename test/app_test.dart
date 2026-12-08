@@ -690,7 +690,7 @@ void main() {
     await tap(tester, '쓰다듬기\n오늘 0/5');
     await top(tester);
     expect(find.text('헤헤, 기분 좋아요!'), findsOneWidget);
-    await tap(tester, '밥 주기\n코인 10개');
+    await tap(tester, '밥 주기\n오늘 0/3');
     await top(tester);
     expect(find.text('냠냠, 맛있어요! 고마워요.'), findsOneWidget);
 
@@ -699,7 +699,11 @@ void main() {
     expect(find.text('입는 중'), findsOneWidget);
     final saved = (await prefs.read()).boogi;
     expect(saved.outfit, 'hanbok');
-    expect(saved.coins, 65 + Mission.attendance.coins - 10 - 60);
+    expect(
+      saved.coins,
+      65 + Mission.attendance.coins - 60,
+      reason: 'meals are free',
+    );
     expect(saved.on(now).affection, 1);
     expect(saved.view3d, isTrue, reason: '3D 부기 wears the new outfit too');
 
@@ -801,6 +805,52 @@ void main() {
     expect(find.text('광안리 할매'), findsOneWidget);
   });
 
+  testWidgets('daily missions are done from the mission list and pay coins', (
+    tester,
+  ) async {
+    final prefs = YaksonPreferences();
+    await open(tester);
+    await tap(tester, '부기');
+    await reveal(tester, find.text('오늘 0/6컵'));
+    expect(find.text('오늘 0/6컵'), findsOneWidget);
+    expect(find.text('오늘 0/30분'), findsOneWidget);
+
+    await tap(tester, '출석하기');
+    for (var cup = 0; cup < 6; cup++) {
+      await tap(tester, '물 한 컵 마셨어요');
+    }
+    expect(find.text('물 한 컵 마셨어요'), findsNothing, reason: 'done for today');
+    for (var walk = 0; walk < 3; walk++) {
+      await tap(tester, '10분 걸었어요');
+    }
+    expect(find.text('10분 걸었어요'), findsNothing);
+
+    final saved = await prefs.read();
+    expect(saved.health.on(now).water, 6);
+    expect(saved.health.on(now).walk, 30);
+    for (final mission in [
+      Mission.attendance,
+      Mission.health,
+      Mission.water,
+      Mission.walk,
+    ]) {
+      expect(
+        saved.boogi.claimedToday(mission, now),
+        isTrue,
+        reason: '$mission',
+      );
+    }
+    final paid =
+        Mission.attendance.coins +
+        Mission.health.coins +
+        Mission.water.coins +
+        Mission.walk.coins;
+    expect(saved.boogi.coins, paid);
+    await top(tester);
+    expect(find.textContaining('$paid'), findsWidgets);
+    expect(find.textContaining('미션 성공!'), findsOneWidget);
+  });
+
   testWidgets('health records save and pay the health missions', (
     tester,
   ) async {
@@ -848,11 +898,14 @@ void main() {
     expect(find.text('아이 좋아라. 더 쓰다듬어 주세요!'), findsOneWidget);
     expect((await prefs.read()).boogi.on(now).affection, 1);
 
+    for (var meal = 0; meal < BoogiState.mealLimit; meal++) {
+      await tap(tester, '밥 주기');
+      expect(find.text('냠냠, 맛있어요! 식사 꼭 챙기세요.'), findsOneWidget);
+    }
+    expect((await prefs.read()).boogi.coins, 15, reason: 'meals are free');
+    expect((await prefs.read()).boogi.on(now).meals, BoogiState.mealLimit);
     await tap(tester, '밥 주기');
-    expect(find.text('냠냠, 맛있어요! 식사 꼭 챙기세요.'), findsOneWidget);
-    expect((await prefs.read()).boogi.coins, 15 - BoogiState.mealPrice);
-    await tap(tester, '밥 주기');
-    expect(find.textContaining('코인이 모자라요'), findsOneWidget);
+    expect(find.textContaining('오늘은 배불러요'), findsOneWidget);
 
     // 부기 comes back to the dose that is due.
     await tester.pump(const Duration(seconds: 10));
@@ -1008,7 +1061,7 @@ void main() {
 
     await tap(tester, '약 봉지 찍어서 등록');
     expect(find.text('약 봉지·처방전 사진 읽기는 AI 키가 필요해요'), findsOneWidget);
-    await tap(tester, '확인');
+    await tap(tester, '나중에');
 
     heard.add('부기야 약 봉지 찍어줘');
     await tap(tester, '부기야');
@@ -1342,6 +1395,18 @@ void main() {
     await tap(tester, '내 약통');
     await tap(tester, '처방전 사진으로 등록\n약 봉지나 처방전을 찍으면 부기 AI가 읽어요');
     expect(find.text('약 봉지·처방전 사진 읽기는 AI 키가 필요해요'), findsOneWidget);
+    expect(requests, isEmpty);
+
+    // The key can go in right there, and the photo reading goes on.
+    await tap(tester, '키 넣기');
+    expect(find.text('부기 AI 키'), findsOneWidget);
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Gemini API 키'),
+      'test-key',
+    );
+    await tap(tester, '저장');
+    expect(find.text('처방전이나 약 봉투의 글자가 잘 보이게 찍어 주세요.'), findsOneWidget);
+    expect((await YaksonPreferences().read()).settings.aiKey, 'test-key');
     expect(requests, isEmpty);
   });
 

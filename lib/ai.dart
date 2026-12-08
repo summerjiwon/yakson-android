@@ -48,7 +48,7 @@ const _prescriptionPrompt = '''
 
 - name: 약 이름을 사진에 적힌 그대로 씁니다. (예: "아모디핀정 5mg")
 - note: 복용 방법을 짧게 씁니다. (예: "식후 30분 1정")
-- times: 하루 복용 시각을 24시간 "HH:MM"으로 씁니다. 시각이 없으면 아침 "08:00", 점심 "12:30", 저녁 "18:30", 자기 전 "21:30"으로 정합니다. 하루 1회인데 시간대가 없으면 "08:00"입니다.
+- times: 하루 복용 시각을 24시간 "HH:MM" 숫자로만 씁니다. "아침" 같은 낱말은 쓰지 않습니다. 시각이 없으면 아침 "08:00", 점심 "12:30", 저녁 "18:30", 자기 전 "21:30"으로 바꿔 씁니다. "1일 3회"처럼 횟수만 있으면 "08:00", "12:30", "18:30"이고, 2회면 "08:00", "18:30", 1회인데 시간대가 없으면 "08:00"입니다.
 - days: 처방 일수(총 투약일수)가 보이면 숫자로, 없으면 null입니다.
 
 사진에 없는 약을 지어내지 마세요. 읽을 수 없으면 medicines를 빈 배열로 둡니다.
@@ -286,6 +286,14 @@ String? imageType(Uint8List bytes) {
   if (starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8)) {
     return 'image/webp';
   }
+  // HEIC and HEIF: an ISO box whose brand names the format.
+  if (starts([0x66, 0x74, 0x79, 0x70], 4) && bytes.length >= 12) {
+    final brand = String.fromCharCodes(bytes.sublist(8, 12));
+    if (const {'heic', 'heix', 'heim', 'heis'}.contains(brand)) {
+      return 'image/heic';
+    }
+    if (const {'mif1', 'msf1', 'heif'}.contains(brand)) return 'image/heif';
+  }
   return null;
 }
 
@@ -326,11 +334,40 @@ List<ReadMedicine> parsePrescription(String text) {
   throw const AiException('처방전을 읽지 못했어요. 밝은 곳에서 다시 찍어 주세요.');
 }
 
+/// A time of day in minutes, from "08:00", "오후 7시 30분" or a word such
+/// as "아침" or "자기 전", the way pill bags write it.
 int? _minute(String time) {
-  final match = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(time.trim());
-  if (match == null) return null;
-  final hour = int.parse(match.group(1)!);
-  final minute = int.parse(match.group(2)!);
-  if (hour > 23 || minute > 59) return null;
-  return hour * 60 + minute;
+  final text = time.trim().replaceAll(' ', '');
+  final clock = RegExp(r'^(\d{1,2}):(\d{2})$').firstMatch(text);
+  if (clock != null) {
+    final hour = int.parse(clock.group(1)!);
+    final minute = int.parse(clock.group(2)!);
+    if (hour > 23 || minute > 59) return null;
+    return hour * 60 + minute;
+  }
+  final spoken = RegExp(
+    r'^(오전|오후|아침|낮|저녁|밤)?(\d{1,2})시(?:(\d{1,2})분|반)?$',
+  ).firstMatch(text);
+  if (spoken != null) {
+    var hour = int.parse(spoken.group(2)!);
+    final minute = spoken.group(3) != null
+        ? int.parse(spoken.group(3)!)
+        : text.endsWith('반')
+        ? 30
+        : 0;
+    final after = const {'오후', '저녁', '밤'}.contains(spoken.group(1));
+    if (after && hour < 12) hour += 12;
+    if (spoken.group(1) == '낮' && hour < 6) hour += 12;
+    if (hour > 23 || minute > 59) return null;
+    return hour * 60 + minute;
+  }
+  for (final (words, minute) in const [
+    (['자기전', '취침전', '취침', '잠자기전', '자기'], 21 * 60 + 30),
+    (['아침', '조식', '오전'], 8 * 60),
+    (['점심', '중식', '낮'], 12 * 60 + 30),
+    (['저녁', '석식', '오후'], 18 * 60 + 30),
+  ]) {
+    if (words.any(text.contains)) return minute;
+  }
+  return null;
 }

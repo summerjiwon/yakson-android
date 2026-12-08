@@ -28,7 +28,7 @@ void main() {
     );
   });
 
-  test('petting and feeding have daily limits and feeding costs coins', () {
+  test('petting and feeding have daily limits and feeding is free', () {
     var state = const BoogiState(coins: 100);
     for (var i = 0; i < BoogiState.affectionLimit; i++) {
       state = state.pet(now);
@@ -39,10 +39,12 @@ void main() {
     for (var i = 0; i < BoogiState.mealLimit; i++) {
       state = state.feed(now);
     }
-    expect(state.coins, 100 - BoogiState.mealPrice * BoogiState.mealLimit);
+    expect(state.coins, 100);
     expect(state.canFeed(now), isFalse);
     expect(state.canFeed(now.add(const Duration(days: 1))), isTrue);
-    expect(const BoogiState(coins: 5).canFeed(now), isFalse);
+    // No coins are needed to feed 부기.
+    expect(const BoogiState().canFeed(now), isTrue);
+    expect(const BoogiState().feed(now).coins, 0);
   });
 
   test('outfits are bought once with enough coins, then worn', () {

@@ -90,6 +90,10 @@ const _poseScale = {
 /// sides: 20% of the pose's height on top and 10% of its width each side.
 const _dressPadTop = .2;
 
+/// The strip at the bottom of the stage where the bowl and the place sign
+/// stand, in front of 부기, so 부기's feet never cover them.
+const _front = 48.0;
+
 /// Things 부기 says on its own when nothing else is going on.
 const _idleLines = [
   '물 한 잔 드셨어요? 저도 한 모금!',
@@ -596,7 +600,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   }
 
   /// Where the top of 부기's picture is, in the ground area.
-  double get _figureTop => _groundHeight * .97 - 18 - _figure * _scale;
+  double get _figureTop => _groundHeight - _front - 18 - _figure * _scale;
 
   /// The empty room above 부기 in a dressed picture, in pixels.
   double get _roomAbove =>
@@ -696,13 +700,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   Future<void> _feed() async {
     _touched();
     if (!widget.onFeed()) {
-      _react(
-        'confused',
-        widget.boogi.coins < BoogiState.mealPrice
-            ? '코인이 모자라요. 약을 챙겨 드시면 코인이 생겨요.'
-            : '오늘은 배불러요! 내일 또 주세요.',
-        hold: 2200,
-      );
+      _react('confused', '오늘은 배불러요! 내일 또 주세요.', hold: 2200);
       return;
     }
     await _walkToward(-_width);
@@ -1159,7 +1157,13 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     builder: (context, box) {
       _width = box.maxWidth;
       _groundHeight = box.maxHeight;
-      _figure = math.max(120, box.maxHeight * .9);
+      // As tall as the room allows, but never wider than the stage, so
+      // 부기 keeps the same size and place in every scene and on every
+      // phone.
+      _figure = math.max(
+        120,
+        math.min((box.maxHeight - _front) * .92, box.maxWidth * .95),
+      );
       final picture = _picture;
       final scale = _scale = picture.startsWith('dress/')
           ? _poseScale[_pose] ?? .82
@@ -1172,6 +1176,30 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
               behavior: HitTestBehavior.translucent,
               onTapUp: _onGround,
             ),
+          ),
+          AnimatedBuilder(
+            animation: Listenable.merge([
+              _walk,
+              _hop,
+              _squash,
+              _wobble,
+              _breathe,
+              _talk,
+            ]),
+            builder: (context, _) => Positioned(
+              left: 0,
+              right: 0,
+              bottom: _front,
+              child: Transform.translate(
+                offset: Offset(_x, 0),
+                child: Center(child: _figureWidget(scale)),
+              ),
+            ),
+          ),
+          Positioned(
+            left: 12,
+            bottom: 8,
+            child: _Bowl(onTap: () => unawaited(_feed())),
           ),
           Positioned(
             right: 12,
@@ -1199,30 +1227,6 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                 ),
               ),
             ),
-          ),
-          AnimatedBuilder(
-            animation: Listenable.merge([
-              _walk,
-              _hop,
-              _squash,
-              _wobble,
-              _breathe,
-              _talk,
-            ]),
-            builder: (context, _) => Positioned(
-              left: 0,
-              right: 0,
-              bottom: box.maxHeight * .03,
-              child: Transform.translate(
-                offset: Offset(_x, 0),
-                child: Center(child: _figureWidget(scale)),
-              ),
-            ),
-          ),
-          Positioned(
-            left: 12,
-            bottom: 8,
-            child: _Bowl(onTap: () => unawaited(_feed())),
           ),
           if (widget.listening)
             Positioned(
@@ -1611,7 +1615,7 @@ class _Bowl extends StatelessWidget {
     maxScaleFactor: 1.2,
     child: Semantics(
       button: true,
-      label: '부기 밥 주기, 코인 ${BoogiState.mealPrice}개',
+      label: '부기 밥 주기',
       excludeSemantics: true,
       child: GestureDetector(
         onTap: onTap,

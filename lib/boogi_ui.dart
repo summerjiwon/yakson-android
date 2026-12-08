@@ -291,7 +291,11 @@ class BoogiRoom extends StatelessWidget {
     this.onVoice,
     this.onRanking,
     this.onView,
+    this.steps = const {},
   });
+
+  /// How far each mission has got today, and a button that does it.
+  final Map<Mission, MissionStep> steps;
 
   /// Switches between 3D 부기 and the drawn 부기, both in its outfit.
   final ValueChanged<bool>? onView;
@@ -420,7 +424,7 @@ class BoogiRoom extends StatelessWidget {
             ),
             YaksonButton(
               '밥 주기',
-              subtitle: '코인 ${BoogiState.mealPrice}개',
+              subtitle: '오늘 ${today.meals}/${BoogiState.mealLimit}',
               background: YaksonColor.surface,
               foreground: YaksonColor.primary,
               onPressed: state.canFeed(now) ? onFeed : null,
@@ -454,17 +458,18 @@ class BoogiRoom extends StatelessWidget {
               Text('오늘의 건강 미션', style: type(22, w: FontWeight.w800)),
               const SizedBox(height: 4),
               Text(
-                '미션을 마치면 코인을 받아요.',
+                '버튼을 눌러 미션을 하면 바로 코인을 받아요.',
                 style: type(17, c: YaksonColor.secondary),
               ),
-              for (final mission in Mission.values)
-                Padding(
-                  padding: const EdgeInsets.only(top: 12),
-                  child: _MissionRow(
-                    mission: mission,
-                    done: today.claimed.contains(mission),
-                  ),
+              for (final (index, mission) in Mission.values.indexed) ...[
+                if (index > 0) const Divider(height: 24),
+                if (index == 0) const SizedBox(height: 12),
+                _MissionRow(
+                  mission: mission,
+                  done: today.claimed.contains(mission),
+                  step: steps[mission],
                 ),
+              ],
             ],
           ),
         ),
@@ -556,41 +561,76 @@ class _ActionGrid extends StatelessWidget {
   );
 }
 
+/// Today's progress on a mission and the button that does the next bit.
+typedef MissionStep = ({String? progress, String? action, VoidCallback? onDo});
+
 class _MissionRow extends StatelessWidget {
-  const _MissionRow({required this.mission, required this.done});
+  const _MissionRow({required this.mission, required this.done, this.step});
 
   final Mission mission;
   final bool done;
+  final MissionStep? step;
 
   @override
-  Widget build(BuildContext context) => Semantics(
-    label: '${mission.label}, ${done ? '완료' : '코인 ${mission.coins}개'}',
-    excludeSemantics: true,
-    child: Row(
+  Widget build(BuildContext context) {
+    final progress = step?.progress;
+    final action = step?.action;
+    final onDo = step?.onDo;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        CircleAvatar(
-          radius: 20,
-          backgroundColor: done ? YaksonColor.brand : YaksonColor.neutral,
-          child: Icon(
-            done ? Icons.check_rounded : Icons.flag_rounded,
-            color: done ? YaksonColor.onColor : YaksonColor.tertiary,
+        Semantics(
+          label:
+              '${mission.label}, '
+              '${progress == null ? '' : '$progress, '}'
+              '${done ? '완료' : '코인 ${mission.coins}개'}',
+          excludeSemantics: true,
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 20,
+                backgroundColor: done ? YaksonColor.brand : YaksonColor.neutral,
+                child: Icon(
+                  done ? Icons.check_rounded : Icons.flag_rounded,
+                  color: done ? YaksonColor.onColor : YaksonColor.tertiary,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(mission.label, style: type(19, w: FontWeight.w700)),
+                    if (progress != null)
+                      Text(progress, style: type(17, c: YaksonColor.secondary)),
+                  ],
+                ),
+              ),
+              Text(
+                done ? '완료' : '+${mission.coins}',
+                style: type(
+                  18,
+                  w: FontWeight.w800,
+                  c: done ? YaksonColor.brandStrong : YaksonColor.boogiText,
+                ),
+              ),
+            ],
           ),
         ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Text(mission.label, style: type(19, w: FontWeight.w700)),
-        ),
-        Text(
-          done ? '완료' : '+${mission.coins}',
-          style: type(
-            18,
-            w: FontWeight.w800,
-            c: done ? YaksonColor.brandStrong : YaksonColor.boogiText,
+        if (!done && action != null && onDo != null) ...[
+          const SizedBox(height: 8),
+          YaksonButton(
+            action,
+            minHeight: 52,
+            size: 18,
+            background: YaksonColor.boogi,
+            foreground: YaksonColor.primary,
+            onPressed: onDo,
           ),
-        ),
+        ],
       ],
-    ),
-  );
+    );
+  }
 }
 
 class OutfitShop extends StatelessWidget {

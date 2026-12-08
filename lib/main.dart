@@ -201,6 +201,7 @@ class _HomeState extends State<_Home> {
   int _tab = 0;
   BoogiVoice? _voiceEngine;
   bool _speaking = false;
+  int _speakTurn = 0;
 
   /// "부기야" listening while the home screen is open.
   Timer? _earTimer;
@@ -252,6 +253,10 @@ class _HomeState extends State<_Home> {
         _resumed = false;
         _earTimer?.cancel();
         unawaited(_device?.stop());
+        // 부기 stops talking when the app is put away.
+        _speakTurn++;
+        _speaking = false;
+        unawaited(_voiceEngine?.stop());
       },
       onResume: () {
         _resumed = true;
@@ -327,13 +332,15 @@ class _HomeState extends State<_Home> {
 
   /// Plays the next family voice message, if any.
   Future<void> _playNote(VoiceNote note) async {
+    final turn = ++_speakTurn;
     _speaking = true;
     try {
+      await _voiceEngine?.stop();
       await _noteDevice.play(note.path);
     } on Object {
       // A missing file just means no message this time.
     } finally {
-      _speaking = false;
+      if (turn == _speakTurn) _speaking = false;
     }
   }
 
@@ -543,6 +550,9 @@ class _HomeState extends State<_Home> {
 
   /// When a dose time arrives while the app is open, 부기 calls like a video call.
   void _callWhenDue() {
+    // Checked first, so a dose that comes due while something is being
+    // saved or asked still rings on the next tick instead of being skipped.
+    if (_dialogOpen || _busy || _family) return;
     final now = widget.now();
     final due = _due(now);
     final fresh = due.where((dose) => !_seen.contains(dose.key)).toList();
@@ -550,7 +560,6 @@ class _HomeState extends State<_Home> {
     final again = due
         .where((dose) => !(_snoozed[dose.key]?.isAfter(now) ?? true))
         .toList();
-    if (_dialogOpen || _busy || _family) return;
     final first = fresh.firstOrNull ?? again.firstOrNull;
     if (first == null) return;
     final group = due.where((dose) => dose.due == first.due).toList();
@@ -578,13 +587,17 @@ class _HomeState extends State<_Home> {
             time: clockText(doses.first.due),
             photos: _dosePhotos(doses),
             noteLabel: _notes.current?.label,
-            onRing: () => unawaited(
-              _speak(
-                rings++ == 0
-                    ? '따르릉, 따르릉. $_displayName, 부기예요. $names 드실 시간이에요.'
-                    : '따르릉, 따르릉. 부기 전화예요.',
-              ),
-            ),
+            onRing: () {
+              // A long first ring is not cut off by the next one.
+              if (rings > 0 && _speaking) return;
+              unawaited(
+                _speak(
+                  rings++ == 0
+                      ? '따르릉, 따르릉. $_displayName, 부기예요. $names 드실 시간이에요.'
+                      : '따르릉, 따르릉. 부기 전화예요.',
+                ),
+              );
+            },
           ),
         ),
       );
@@ -670,15 +683,19 @@ class _HomeState extends State<_Home> {
   /// Reads [text] in [voice] and returns when it has been read out, so
   /// "부기야" listening does not hear 부기 itself.
   Future<void> _speakNow(String text, VoiceSettings voice) async {
+    // A newer line takes over from one still playing, and only the newest
+    // one decides when 부기 has stopped talking.
+    final turn = ++_speakTurn;
     _speaking = true;
     try {
+      unawaited(_noteDevice.stopPlaying().catchError((_) {}));
       final speak = widget.speak;
       if (speak != null) return await speak(text);
       await (_voiceEngine ??= BoogiVoice()).say(text, voice);
     } on Object {
       // Speech is a convenience; the words are always on screen.
     } finally {
-      _speaking = false;
+      if (turn == _speakTurn) _speaking = false;
     }
   }
 
@@ -750,8 +767,22 @@ class _HomeState extends State<_Home> {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(message)));
 
-  Future<bool> _write(Future<void> Function() save, VoidCallback apply) async {
-    if (_busy) return false;
+  /// The save running now. A new save waits for it instead of being
+  /// dropped, so a quick second tap (or a dose answered while 부기 is being
+  /// fed) is never lost.
+  Future<void> _writing = Future.value();
+
+  Future<bool> _write(Future<void> Function() save, VoidCallback apply) {
+    final run = _writing.then((_) => _writeNow(save, apply));
+    _writing = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  Future<bool> _writeNow(
+    Future<void> Function() save,
+    VoidCallback apply,
+  ) async {
+    if (!mounted) return false;
     setState(() => _busy = true);
     try {
       await save();
@@ -1057,7 +1088,8 @@ class _HomeState extends State<_Home> {
     if (call) {
       unawaited(
         _speak('$_displayName, $names 드실 시간이에요.').then((_) async {
-          if (note != null) await _playNote(note);
+          // Not over a newer line that is still being said.
+          if (note != null && !_speaking) await _playNote(note);
         }),
       );
     }
@@ -1276,7 +1308,9 @@ class _HomeState extends State<_Home> {
     }
   }
 
-  Future<void> _saveHealth(HealthDay day) async {
+  /// Saves today's health record and pays the missions it completes.
+  /// Returns the coins paid, or null when nothing was saved.
+  Future<int?> _saveHealth(HealthDay day, {bool announce = true}) async {
     final now = widget.now();
     final health = _health.put(now, day);
     var boogi = _boogi;
@@ -1294,9 +1328,92 @@ class _HomeState extends State<_Home> {
         _boogi = boogi;
       },
     );
-    if (saved && gained > 0 && mounted) {
+    if (!saved) return null;
+    if (announce && gained > 0 && mounted) {
       _say(BoogiLine(BoogiArt.good.asset, '건강 미션 성공! 코인 $gained개를 받았어요.'));
     }
+    return gained;
+  }
+
+  /// Taps on the mission buttons, one after another, so a quick second
+  /// tap counts from the first one's result.
+  Future<void> _healthTurn = Future.value();
+
+  /// Adds to today's record from the latest saved day, then says one line
+  /// that also tells about any mission it completed.
+  Future<void> _addHealth(
+    HealthDay Function(HealthDay day) change,
+    String Function(HealthDay day) said,
+  ) {
+    final run = _healthTurn.then((_) => _addHealthNow(change, said));
+    _healthTurn = run.then((_) {}, onError: (_) {});
+    return run;
+  }
+
+  Future<void> _addHealthNow(
+    HealthDay Function(HealthDay day) change,
+    String Function(HealthDay day) said,
+  ) async {
+    if (!mounted) return;
+    final day = change(_health.on(widget.now()));
+    final gained = await _saveHealth(day, announce: false);
+    if (gained == null || !mounted) return;
+    _say(
+      gained > 0
+          ? BoogiLine(
+              BoogiArt.good.asset,
+              '${said(day)} 미션 성공! 코인 $gained개를 받았어요.',
+            )
+          : BoogiLine(BoogiArt.cheer.asset, said(day)),
+    );
+  }
+
+  Future<void> _attend() => _grow(
+    _boogi.claim(Mission.attendance, widget.now()),
+    BoogiLine(
+      BoogiArt.proud.asset,
+      '출석 완료! 코인 ${Mission.attendance.coins}개를 드렸어요.',
+    ),
+  );
+
+  /// What each daily mission needs today, with a button that does it.
+  Map<Mission, MissionStep> _missionSteps(DateTime now) {
+    final day = _health.on(now);
+    final tally = _book.tally(now, now);
+    return {
+      Mission.allDoses: (
+        progress: tally.total == 0
+            ? '오늘 드실 약이 없어요'
+            : '오늘 ${tally.taken}/${tally.total}번 먹었어요',
+        action: tally.total == 0 ? null : '오늘 약 보기',
+        onDo: () {
+          setState(() => _tab = 0);
+          WidgetsBinding.instance.addPostFrameCallback((_) => _showToday());
+        },
+      ),
+      Mission.attendance: (progress: null, action: '출석하기', onDo: _attend),
+      Mission.health: (
+        progress: '물·걷기·혈압 중 하나만 적어도 돼요',
+        action: '건강 기록하러 가기',
+        onDo: () => setState(() => _tab = 2),
+      ),
+      Mission.walk: (
+        progress: '오늘 ${day.walk}/30분',
+        action: '10분 걸었어요',
+        onDo: () => _addHealth(
+          (day) => day.copyWith(walk: day.walk + 10),
+          (day) => '잘하셨어요! 오늘 ${day.walk}분 걸었어요.',
+        ),
+      ),
+      Mission.water: (
+        progress: '오늘 ${day.water}/6컵',
+        action: '물 한 컵 마셨어요',
+        onDo: () => _addHealth(
+          (day) => day.copyWith(water: day.water + 1),
+          (day) => '물 한 잔 기록했어요. 오늘 ${day.water}컵이에요.',
+        ),
+      ),
+    };
   }
 
   Future<void> _checkSymptoms() => Navigator.of(context).push<void>(
@@ -1547,24 +1664,15 @@ class _HomeState extends State<_Home> {
       case VoiceCommand.callGuardian:
         _guardianAction();
       case VoiceCommand.water:
-        final day = _health.on(now);
-        await _saveHealth(day.copyWith(water: day.water + 1));
-        if (mounted) {
-          _say(
-            BoogiLine(
-              BoogiArt.good.asset,
-              '물 한 잔 기록했어요. 오늘 ${day.water + 1}컵이에요.',
-            ),
-          );
-        }
+        await _addHealth(
+          (day) => day.copyWith(water: day.water + 1),
+          (day) => '물 한 잔 기록했어요. 오늘 ${day.water}컵이에요.',
+        );
       case VoiceCommand.walk:
         setState(() => _tab = 2);
         _say(BoogiLine(BoogiArt.cheer.asset, '잘하셨어요! 건강 탭에서 걸은 시간을 눌러 주세요.'));
       case VoiceCommand.attend:
-        await _grow(
-          _boogi.claim(Mission.attendance, now),
-          BoogiLine(BoogiArt.proud.asset, '출석 완료! 오늘도 반가워요.'),
-        );
+        await _attend();
       case VoiceCommand.feed:
         if (_boogi.canFeed(now)) {
           await _grow(
@@ -1643,21 +1751,34 @@ class _HomeState extends State<_Home> {
     ].join('\n');
   }
 
+  /// Asks for a Gemini key once, right where it is needed, so the family
+  /// does not have to find the setting first.
   Future<bool> _needAi(String feature) async {
     if (_settings.hasAi) return true;
-    await showDialog<void>(
+    final enter = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
         title: Text('$feature${topicMarker(feature)} AI 키가 필요해요'),
         content: const Text(
-          '가족이 설정 > 부기 AI에서 Google AI Studio의 무료 Gemini API 키를 넣으면 쓸 수 있어요. '
+          'Google AI Studio의 무료 Gemini API 키를 한 번만 넣으면 쓸 수 있어요. '
+          '키는 이 휴대폰에만 저장돼요. '
           '키가 없어도 복약 알림과 기록은 모두 쓸 수 있어요.',
         ),
-        actions: [_dialogCancel(context, label: '확인')],
+        actions: [
+          _dialogCancel(context, label: '나중에'),
+          YaksonButton(
+            '키 넣기',
+            minHeight: 56,
+            size: 18,
+            onPressed: () => Navigator.pop(context, true),
+          ),
+        ],
       ),
     );
-    return false;
+    if (enter != true || !mounted) return false;
+    await _editAiKey();
+    return _settings.hasAi;
   }
 
   Future<void> _openChat({String? first}) async {
@@ -1750,7 +1871,7 @@ class _HomeState extends State<_Home> {
     if (image == null || !mounted) return;
     final mediaType = imageType(image);
     if (mediaType == null) {
-      _notice('JPG나 PNG 사진만 읽을 수 있어요.');
+      _notice('이 사진은 읽을 수 없어요. 카메라로 다시 찍어 주세요.');
       return;
     }
     final ai = _ai!;
@@ -3130,7 +3251,7 @@ class _HomeState extends State<_Home> {
   BoogiLine _roomLine(DateTime now) {
     if (_recentEvent(now) case final BoogiLine line) return line;
     final today = _boogi.on(now);
-    if (today.meals == 0 && _boogi.coins >= BoogiState.mealPrice) {
+    if (today.meals == 0) {
       return BoogiLine(BoogiArt.faceCalm.asset, '배가 조금 고파요. 밥 주실래요?');
     }
     return BoogiLine(BoogiArt.facePleased.asset, '오늘도 같이 있어 줘서 고마워요!');
@@ -3240,13 +3361,8 @@ class _HomeState extends State<_Home> {
                             '냠냠, 맛있어요! 고마워요.',
                           ),
                         ),
-                        onAttend: () => _grow(
-                          _boogi.claim(Mission.attendance, now),
-                          BoogiLine(
-                            BoogiArt.proud.asset,
-                            '출석 완료! 코인 ${Mission.attendance.coins}개를 드렸어요.',
-                          ),
-                        ),
+                        onAttend: _attend,
+                        steps: _missionSteps(now),
                         onTalk: _talk,
                         onShop: _openShop,
                         onRanking: _openRanking,

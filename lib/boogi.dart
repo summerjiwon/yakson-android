@@ -108,7 +108,6 @@ class BoogiState {
 
   static const dosePay = 10;
   static const doseXp = 20;
-  static const mealPrice = 10;
   static const affectionLimit = 5;
   static const mealLimit = 3;
 
@@ -255,7 +254,7 @@ class BoogiState {
   bool canPet(DateTime now) => on(now).affection < affectionLimit;
   bool canFeed(DateTime now) {
     final state = on(now);
-    return state.meals < mealLimit && state.coins >= mealPrice;
+    return state.meals < mealLimit;
   }
 
   BoogiState pet(DateTime now) {
@@ -267,11 +266,7 @@ class BoogiState {
   BoogiState feed(DateTime now) {
     final state = on(now);
     if (!state.canFeed(now)) return this;
-    return state.copyWith(
-      coins: state.coins - mealPrice,
-      meals: state.meals + 1,
-      xp: state.xp + 10,
-    );
+    return state.copyWith(meals: state.meals + 1, xp: state.xp + 10);
   }
 
   BoogiState buy(Outfit item) {

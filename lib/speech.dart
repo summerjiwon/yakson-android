@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -256,19 +257,47 @@ class BoogiVoice {
     }
   }
 
+  /// Counts what was asked to be said, so a line that is still being
+  /// prepared gives way to a newer one instead of playing over it.
+  int _turn = 0;
+
+  /// Completes when the sound playing now ends or is stopped.
+  Completer<void>? _playing;
+
+  /// Stops 부기 talking, whichever voice it was using.
   Future<void> stop() async {
+    _turn++;
+    await _hush();
+  }
+
+  /// The recorded lines, the online voices and the phone's voice are
+  /// different players, so each line silences every one of them first.
+  Future<void> _hush() async {
+    final playing = _playing;
+    _playing = null;
+    if (playing != null && !playing.isCompleted) playing.complete();
     try {
       await _tts?.stop();
+    } on Object {
+      // Nothing is playing.
+    }
+    try {
       await _player?.stop();
     } on Object {
       // Nothing is playing.
     }
   }
 
-  /// Speaks [text] and returns once it has been read out.
+  /// Speaks [text] and returns once it has been read out. A newer line
+  /// stops this one, so two voices never talk at once.
   Future<void> say(String text, VoiceSettings settings) async {
+    final turn = ++_turn;
+    bool stale() => turn != _turn;
+    await _hush();
+    if (stale()) return;
     if (settings.usesPack) {
       final asset = await voicePackAsset(text);
+      if (stale()) return;
       if (asset != null) {
         try {
           await _playAsset(asset);
@@ -281,7 +310,9 @@ class BoogiVoice {
     final paused = _aiPausedUntil;
     if (settings.usesAi && (paused == null || DateTime.now().isAfter(paused))) {
       try {
-        await _play(await aiAudio(text, settings), wav: true);
+        final audio = await aiAudio(text, settings);
+        if (stale()) return;
+        await _play(audio, wav: true);
         return;
       } on SpeechHttpError catch (error) {
         if (error.status == 429) {
@@ -294,23 +325,28 @@ class BoogiVoice {
     if (settings.usesCloud) {
       try {
         final audio = await cloudAudio(text, settings);
+        if (stale()) return;
         await _play(audio);
         return;
       } on Object {
         // Falls back to the phone's voice below.
       }
     }
-    await _device(text, settings);
+    if (stale()) return;
+    await _device(text, settings, stale);
   }
 
   /// Speaks with the Google Cloud voice only, and throws when it fails, so
   /// the settings screen can say what went wrong.
-  Future<void> sayCloud(String text, VoiceSettings settings) async =>
-      _play(await cloudAudio(text, settings));
+  Future<void> sayCloud(String text, VoiceSettings settings) async {
+    await stop();
+    await _play(await cloudAudio(text, settings));
+  }
 
   /// Speaks with the Gemini voice only, and throws when it fails.
   Future<void> sayAi(String text, VoiceSettings settings) async {
     _aiPausedUntil = null;
+    await stop();
     await _play(await aiAudio(text, settings), wav: true);
   }
 
@@ -352,7 +388,11 @@ class BoogiVoice {
     throw last ?? const SpeechHttpError(404);
   }
 
-  Future<void> _device(String text, VoiceSettings settings) async {
+  Future<void> _device(
+    String text,
+    VoiceSettings settings, [
+    bool Function()? stale,
+  ]) async {
     final tts = _tts ??= FlutterTts();
     await tts.awaitSpeakCompletion(true);
     await tts.setLanguage('ko-KR');
@@ -379,35 +419,46 @@ class BoogiVoice {
     }
     await tts.setPitch(settings.style.pitch);
     await tts.setSpeechRate(settings.style.rate);
+    if (stale?.call() ?? false) return;
     await tts.stop();
-    await tts.speak(text);
+    final done = Completer<void>();
+    _playing = done;
+    // A stopped utterance may never report that it finished.
+    await Future.any([tts.speak(text), done.future]);
+    if (identical(_playing, done)) _playing = null;
   }
 
-  Future<void> _playAsset(String asset) async {
-    final player = _player ??= AudioPlayer();
-    await player.stop();
-    final done = player.onPlayerComplete.first;
-    await player.play(
-      AssetSource(asset.replaceFirst('assets/', ''), mimeType: 'audio/mp4'),
-    );
-    await done.timeout(const Duration(seconds: 30), onTimeout: () {});
-  }
+  Future<void> _playAsset(String asset) => _playSource(
+    AssetSource(asset.replaceFirst('assets/', ''), mimeType: 'audio/mp4'),
+  );
 
   Future<void> _play(Uint8List audio, {bool wav = false}) async {
+    final mime = wav ? 'audio/wav' : 'audio/mpeg';
+    if (kIsWeb) return _playSource(BytesSource(audio, mimeType: mime));
+    final file = File(
+      '${(await getTemporaryDirectory()).path}/boogi.${wav ? 'wav' : 'mp3'}',
+    );
+    await file.writeAsBytes(audio, flush: true);
+    await _playSource(DeviceFileSource(file.path, mimeType: mime));
+  }
+
+  /// Plays [source] and returns when it ends, fails to finish in time, or
+  /// is stopped by a newer line.
+  Future<void> _playSource(Source source) async {
     final player = _player ??= AudioPlayer();
     await player.stop();
-    final done = player.onPlayerComplete.first;
-    final mime = wav ? 'audio/wav' : 'audio/mpeg';
-    if (kIsWeb) {
-      await player.play(BytesSource(audio, mimeType: mime));
-    } else {
-      final file = File(
-        '${(await getTemporaryDirectory()).path}/boogi.${wav ? 'wav' : 'mp3'}',
-      );
-      await file.writeAsBytes(audio, flush: true);
-      await player.play(DeviceFileSource(file.path, mimeType: mime));
+    final done = Completer<void>();
+    _playing = done;
+    final ended = player.onPlayerComplete.listen((_) {
+      if (!done.isCompleted) done.complete();
+    });
+    try {
+      await player.play(source);
+      await done.future.timeout(const Duration(seconds: 30), onTimeout: () {});
+    } finally {
+      await ended.cancel();
+      if (identical(_playing, done)) _playing = null;
     }
-    await done.timeout(const Duration(seconds: 30), onTimeout: () {});
   }
 
   /// MP3 of [text] in the chosen Google Cloud voice, from the phone's cache

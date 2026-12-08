@@ -189,6 +189,31 @@ void main() {
     expect(read.single.minutes, [540]);
   });
 
+  test('times written in words, as on pill bags, still become times', () {
+    final read = parsePrescription(
+      jsonEncode({
+        'medicines': [
+          {
+            'name': '혈압약',
+            'note': '',
+            'times': ['아침', '저녁 식후', '자기 전'],
+          },
+          {
+            'name': '위장약',
+            'note': '',
+            'times': ['오후 7시 30분', '점심', '오전 9시', '낮 1시반'],
+          },
+        ],
+      }),
+    );
+    expect(read.first.minutes, [480, 1110, 1290]);
+    expect(read.last.minutes, [540, 750, 810, 1170]);
+    final heic = Uint8List.fromList([
+      0, 0, 0, 24, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63, //
+    ]);
+    expect(imageType(heic), 'image/heic');
+  });
+
   test('Gemini errors become plain Korean messages', () async {
     Future<String> fail(int status, String error) => BoogiAi(
       'k',
@@ -237,7 +262,7 @@ void main() {
     expect(state.coins, 30);
     expect(state.weekPoints(now), 20, reason: 'Sunday is last week');
     state = state.feed(now);
-    expect(state.coins, 20);
+    expect(state.coins, 30, reason: 'meals are free');
     expect(state.points, 30);
     final copy = BoogiState.fromJson(state.copyWith(wake: true).toJson());
     expect((copy.points, copy.weekPoints(now), copy.wake), (30, 20, true));
