@@ -31,6 +31,7 @@ class AppSettings {
     this.voiceAi = true,
     this.aiVoice = '',
     this.voicePack = true,
+    this.aiAgreed = false,
   });
 
   /// The family's own Google AI Studio (Gemini) API key, kept only on this
@@ -67,6 +68,10 @@ class AppSettings {
 
   /// Plays the recorded 부기 voice for lines that come with the app.
   final bool voicePack;
+
+  /// The family agreed that, without a key of their own, photos and talk
+  /// go through the 부기 server to Google's Gemini.
+  final bool aiAgreed;
 
   /// 부기 tells today's weather in [district], read from Open-Meteo.
   final bool weather;
@@ -114,6 +119,7 @@ class AppSettings {
     bool? voiceAi,
     String? aiVoice,
     bool? voicePack,
+    bool? aiAgreed,
   }) => AppSettings(
     aiKey: aiKey ?? this.aiKey,
     aiModel: aiModel ?? this.aiModel,
@@ -131,6 +137,7 @@ class AppSettings {
     voiceAi: voiceAi ?? this.voiceAi,
     aiVoice: aiVoice ?? this.aiVoice,
     voicePack: voicePack ?? this.voicePack,
+    aiAgreed: aiAgreed ?? this.aiAgreed,
   );
 
   /// Gives the phone a participant code the first time it is needed.
@@ -164,6 +171,7 @@ class AppSettings {
       voiceAi: json['voiceAi'] as bool? ?? true,
       aiVoice: json['aiVoice'] as String? ?? '',
       voicePack: json['voicePack'] as bool? ?? true,
+      aiAgreed: json['aiAgreed'] as bool? ?? false,
     );
   }
 
@@ -184,6 +192,7 @@ class AppSettings {
     'voiceAi': voiceAi,
     'aiVoice': aiVoice,
     'voicePack': voicePack,
+    'aiAgreed': aiAgreed,
   };
 }
 

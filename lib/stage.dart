@@ -1500,14 +1500,25 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
             children: [
               _DockButton(
                 label: '오늘 약',
-                icon: figmaIcon('home_imgicon', 28),
+                // The white check is drawn on green so it shows on the
+                // light dock.
+                icon: Container(
+                  width: 30,
+                  height: 30,
+                  alignment: Alignment.center,
+                  decoration: const BoxDecoration(
+                    color: YaksonColor.brand,
+                    shape: BoxShape.circle,
+                  ),
+                  child: figmaIcon('home_imgicon', 20),
+                ),
                 onTap: widget.onToday,
               ),
               _DockButton(
                 label: '건강',
                 icon: const Icon(
-                  Icons.favorite_rounded,
-                  size: 28,
+                  Icons.monitor_heart_rounded,
+                  size: 30,
                   color: YaksonColor.danger,
                 ),
                 onTap: () => widget.onTab(2),

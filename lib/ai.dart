@@ -15,10 +15,14 @@ typedef ReadMedicine = ({
 });
 
 class AiException implements Exception {
-  const AiException(this.message);
+  const AiException(this.message, {this.server = false});
 
   /// Korean text that can be shown to the person as is.
   final String message;
+
+  /// The shared 부기 AI server cannot be used now; a key of the family's
+  /// own would still work.
+  final bool server;
 
   @override
   String toString() => message;
@@ -86,10 +90,12 @@ const _reviewPrompt = '''
 약 이름만으로 성분을 알 수 없으면 그렇다고 말합니다. 3~5문장, 목록 기호 없이 씁니다.
 ''';
 
-/// Talks to Google's Gemini API with the key the family entered in settings.
+/// Talks to Google's Gemini API, with the key the family entered in
+/// settings or, without one, through the shared 부기 AI server, which keeps
+/// its key to itself (supabase/functions/boogi-ai).
 ///
-/// Nothing is sent until a key is saved, and the key never leaves the phone
-/// except in requests to generativelanguage.googleapis.com.
+/// A family key never leaves the phone except in requests to
+/// generativelanguage.googleapis.com.
 class BoogiAi {
   BoogiAi(
     this.apiKey, {
@@ -99,8 +105,41 @@ class BoogiAi {
   }) : model = model == null || model.trim().isEmpty
            ? defaultModel
            : model.trim(),
+       device = null,
        _client = client ?? http.Client(),
        _wait = wait ?? Future<void>.delayed;
+
+  /// Uses the shared 부기 AI server. [device] is the participant code, so
+  /// the server can keep each phone within its daily limit.
+  BoogiAi.shared({
+    required String this.device,
+    String? model,
+    http.Client? client,
+    Future<void> Function(Duration)? wait,
+  }) : apiKey = '',
+       model = sharedModels.contains(model?.trim())
+           ? model!.trim()
+           : defaultModel,
+       _client = client ?? http.Client(),
+       _wait = wait ?? Future<void>.delayed;
+
+  /// The shared server, the same Supabase project as the ranking.
+  static const sharedHost = 'dmvalavdmwcbiolffrof.supabase.co';
+  static const sharedPath = '/functions/v1/boogi-ai';
+  static const sharedKey = 'sb_publishable_PNaF5Y3GUznceaxcNtAeIg_MYWK9vaq';
+
+  /// The models the shared server lets through.
+  static const sharedModels = {
+    'gemini-3.5-flash-lite',
+    'gemini-flash-lite-latest',
+    'gemini-3.5-flash',
+    'gemini-flash-latest',
+  };
+
+  /// The participant code when the shared server is used, else null.
+  final String? device;
+
+  bool get shared => device != null;
 
   /// A Flash-Lite model: it reads photos and has the largest free daily
   /// allowance. The family can change it in settings.
@@ -148,16 +187,26 @@ class BoogiAi {
   Future<String> _sendTo(String model, Map<String, Object?> body) async {
     final http.Response response;
     try {
-      response = await _client
-          .post(
-            endpointFor(model),
-            headers: {
-              'content-type': 'application/json',
-              'x-goog-api-key': apiKey,
-            },
-            body: jsonEncode(body),
-          )
-          .timeout(const Duration(seconds: 90));
+      response =
+          await (shared
+                  ? _client.post(
+                      Uri.https(sharedHost, sharedPath),
+                      headers: {
+                        'content-type': 'application/json',
+                        'apikey': sharedKey,
+                        'x-boogi-device': device!,
+                      },
+                      body: jsonEncode({'model': model, 'request': body}),
+                    )
+                  : _client.post(
+                      endpointFor(model),
+                      headers: {
+                        'content-type': 'application/json',
+                        'x-goog-api-key': apiKey,
+                      },
+                      body: jsonEncode(body),
+                    ))
+              .timeout(const Duration(seconds: 90));
     } on Object {
       throw const AiException('인터넷 연결을 확인해 주세요.');
     }
@@ -173,6 +222,16 @@ class BoogiAi {
     }
     if (response.statusCode != 200) {
       final error = jsonEncode(json['error'] ?? '');
+      if (shared) {
+        throw switch (response.statusCode) {
+          401 || 403 || 404 => const AiException(
+            '부기 AI 서버를 지금 쓸 수 없어요. 가족 키가 있으면 넣어서 쓸 수 있어요.',
+            server: true,
+          ),
+          429 => const AiException('오늘은 부기 AI를 많이 썼어요. 내일 다시 해 주세요.'),
+          _ => const AiException('부기 AI가 잠시 대답하지 못했어요.'),
+        };
+      }
       throw switch (response.statusCode) {
         400 when error.contains('API_KEY_INVALID') => const AiException(
           'AI 키가 맞지 않아요. 설정에서 다시 넣어 주세요.',

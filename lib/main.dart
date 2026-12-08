@@ -1500,9 +1500,14 @@ class _HomeState extends State<_Home> {
       widget.listen ?? (kIsWeb ? null : (_device ??= DeviceListener()).call);
   DeviceListener? _device;
 
-  BoogiAi? get _ai => _settings.hasAi
+  /// The family's own key when there is one, else the shared 부기 AI.
+  BoogiAi get _ai => _settings.hasAi
       ? BoogiAi(_settings.key, model: _settings.model, client: widget.aiClient)
-      : null;
+      : BoogiAi.shared(
+          device: _settings.participant,
+          model: _settings.model,
+          client: widget.aiClient,
+        );
 
   /// "부기야" button: hears one request and acts on it.
   Future<void> _wakeHelp() => showDialog<void>(
@@ -1751,19 +1756,55 @@ class _HomeState extends State<_Home> {
     ].join('\n');
   }
 
-  /// Asks for a Gemini key once, right where it is needed, so the family
-  /// does not have to find the setting first.
+  /// Without a key of the family's own, 부기 AI goes through the shared
+  /// server: the first time, says where photos and talk go and asks once.
   Future<bool> _needAi(String feature) async {
     if (_settings.hasAi) return true;
+    if (_settings.aiAgreed && _settings.participant.isNotEmpty) return true;
+    final agreed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: const Text('부기 AI를 쓸까요?'),
+        content: Text(
+          '$feature${topicMarker(feature)} 부기 AI가 도와드려요. '
+          '사진과 대화는 부기 서버를 거쳐 구글 Gemini로 보내 읽고, '
+          '부기 서버에는 내용이 남지 않아요. '
+          '이름과 전화번호는 보내지 않아요.',
+        ),
+        actions: [
+          _dialogCancel(context, label: '나중에'),
+          YaksonButton(
+            '쓸게요',
+            minHeight: 56,
+            size: 18,
+            onPressed: () => Navigator.pop(context, true),
+          ),
+        ],
+      ),
+    );
+    if (agreed != true || !mounted) return false;
+    final settings = _settings
+        .withParticipant(Random.secure())
+        .copyWith(aiAgreed: true);
+    return _write(
+      () => _prefs.writeSettings(settings),
+      () => _settings = settings,
+    );
+  }
+
+  /// When the shared server cannot be used, offers to put in a key of the
+  /// family's own.
+  Future<void> _offerKey(String feature) async {
     final enter = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         scrollable: true,
-        title: Text('$feature${topicMarker(feature)} AI 키가 필요해요'),
+        title: Text('$feature${topicMarker(feature)} 지금 쓸 수 없어요'),
         content: const Text(
-          'Google AI Studio의 무료 Gemini API 키를 한 번만 넣으면 쓸 수 있어요. '
-          '키는 이 휴대폰에만 저장돼요. '
-          '키가 없어도 복약 알림과 기록은 모두 쓸 수 있어요.',
+          '부기 AI 서버에 문제가 있어요. 잠시 뒤 다시 해 주세요. '
+          '가족에게 Google AI Studio의 무료 Gemini 키가 있으면 넣어서 바로 쓸 수 있어요. '
+          '키는 이 휴대폰에만 저장돼요.',
         ),
         actions: [
           _dialogCancel(context, label: '나중에'),
@@ -1776,14 +1817,13 @@ class _HomeState extends State<_Home> {
         ],
       ),
     );
-    if (enter != true || !mounted) return false;
+    if (enter != true || !mounted) return;
     await _editAiKey();
-    return _settings.hasAi;
   }
 
   Future<void> _openChat({String? first}) async {
     if (!await _needAi('부기 AI 대화') || !mounted) return;
-    final ai = _ai!;
+    final ai = _ai;
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
         builder: (_) => ChatPage(
@@ -1874,7 +1914,7 @@ class _HomeState extends State<_Home> {
       _notice('이 사진은 읽을 수 없어요. 카메라로 다시 찍어 주세요.');
       return;
     }
-    final ai = _ai!;
+    final ai = _ai;
     final reading = ai.readPrescription(image, mediaType);
     unawaited(
       showDialog<void>(
@@ -1893,13 +1933,19 @@ class _HomeState extends State<_Home> {
     );
     List<ReadMedicine>? read;
     String? error;
+    var server = false;
     try {
       read = await reading;
     } on AiException catch (failure) {
       error = failure.message;
+      server = failure.server;
     }
     if (!mounted) return;
     Navigator.of(context).pop();
+    if (server) {
+      await _offerKey('약 봉지·처방전 사진 읽기');
+      return;
+    }
     if (error != null || read == null) {
       _notice(error ?? '처방전을 읽지 못했어요.');
       return;
@@ -1955,7 +2001,7 @@ class _HomeState extends State<_Home> {
       _notice('등록한 약이 없어요.');
       return;
     }
-    final answer = _ai!.reviewMedicines(names);
+    final answer = _ai.reviewMedicines(names);
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
@@ -3012,13 +3058,15 @@ class _HomeState extends State<_Home> {
             Text(
               _settings.hasAi
                   ? '${_settings.usesBuiltInKey ? '앱에 들어 있는 키로 ' : ''}연결됨 (${_settings.model}) · 자유 대화, 처방전 사진 읽기, 약 확인, AI 목소리를 쓸 수 있어요.'
-                  : 'Google AI Studio의 무료 Gemini API 키를 넣으면 자유 대화, 처방전 사진 읽기, 약 확인을 쓸 수 있어요.',
+                  : '키가 없어도 부기 AI 서버로 자유 대화, 처방전 사진 읽기, 약 확인을 쓸 수 있어요(휴대폰마다 하루 60번까지). '
+                        '가족의 Gemini 키를 넣으면 횟수 걱정 없이 쓰고 AI 목소리도 들을 수 있어요.',
               style: type(18, c: YaksonColor.secondary),
             ),
             const SizedBox(height: 6),
             Text(
               '대화 내용, 호칭, 약 이름과 처방전 사진이 Google로 보내져요. '
-              '무료 키로 보낸 내용은 Google이 서비스 개선에 쓰고 사람이 볼 수도 있어요. '
+              '키가 없으면 부기 서버를 거쳐 가고, 부기 서버에는 내용이 남지 않아요. '
+              '무료 등급으로 보낸 내용은 Google이 서비스 개선에 쓰고 사람이 볼 수도 있어요. '
               '보호자 전화번호는 보내지 않아요.',
               style: type(16, c: YaksonColor.tertiary),
             ),
@@ -3432,7 +3480,7 @@ class _HomeState extends State<_Home> {
             2,
             '건강',
             Icon(
-              Icons.favorite_rounded,
+              Icons.monitor_heart_rounded,
               size: 26,
               color: _tab == 2 ? YaksonColor.danger : YaksonColor.tertiary,
             ),

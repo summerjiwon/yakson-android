@@ -9,6 +9,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:shared_preferences_platform_interface/in_memory_shared_preferences_async.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_async_platform_interface.dart';
+import 'package:yakson_care/ai.dart';
 import 'package:yakson_care/boogi.dart';
 import 'package:yakson_care/boogi_3d.dart';
 import 'package:yakson_care/dose.dart';
@@ -1060,12 +1061,12 @@ void main() {
     expect((await YaksonPreferences().read()).boogi.scene, 1);
 
     await tap(tester, '약 봉지 찍어서 등록');
-    expect(find.text('약 봉지·처방전 사진 읽기는 AI 키가 필요해요'), findsOneWidget);
+    expect(find.text('부기 AI를 쓸까요?'), findsOneWidget);
     await tap(tester, '나중에');
 
     heard.add('부기야 약 봉지 찍어줘');
     await tap(tester, '부기야');
-    expect(find.text('약 봉지·처방전 사진 읽기는 AI 키가 필요해요'), findsOneWidget);
+    expect(find.text('부기 AI를 쓸까요?'), findsOneWidget);
   });
 
   testWidgets('rain falls on the stage and 부기 tells to take an umbrella', (
@@ -1388,16 +1389,72 @@ void main() {
     ]);
   });
 
-  testWidgets('without a key, AI features explain how to turn them on', (
+  testWidgets(
+    'without a key, the shared 부기 AI reads the photo after a notice',
+    (tester) async {
+      answer = (request) async => gemini(
+        jsonEncode({
+          'medicines': [
+            {
+              'name': '혈압약',
+              'note': '아침 식후',
+              'times': ['아침'],
+              'days': 30,
+            },
+          ],
+        }),
+      );
+      await open(tester);
+      await tap(tester, '내 약통');
+      await tap(tester, '처방전 사진으로 등록\n약 봉지나 처방전을 찍으면 부기 AI가 읽어요');
+      expect(find.text('부기 AI를 쓸까요?'), findsOneWidget);
+      expect(find.textContaining('부기 서버에는 내용이 남지 않아요'), findsOneWidget);
+      expect(requests, isEmpty);
+
+      await tap(tester, '쓸게요');
+      final settings = (await YaksonPreferences().read()).settings;
+      expect(settings.aiAgreed, isTrue);
+      expect(settings.participant, startsWith('BG-'));
+      await tap(tester, '사진 찍기');
+      expect(find.text('읽은 약 확인'), findsOneWidget);
+      expect(find.text('혈압약'), findsOneWidget);
+
+      final request = requests.single;
+      expect(request.url.host, BoogiAi.sharedHost);
+      expect(request.url.path, '/functions/v1/boogi-ai');
+      expect(request.headers['apikey'], BoogiAi.sharedKey);
+      expect(request.headers['x-boogi-device'], settings.participant);
+      expect(request.headers.keys, isNot(contains('x-goog-api-key')));
+      final body = jsonDecode(request.body) as Map<String, dynamic>;
+      expect(body['model'], BoogiAi.defaultModel);
+      expect(body['request']['generationConfig']['responseSchema'], isNotNull);
+      await tap(tester, '취소');
+
+      // Asked once: the next time it goes straight on.
+      await tap(tester, '처방전 사진으로 등록\n약 봉지나 처방전을 찍으면 부기 AI가 읽어요');
+      expect(find.text('부기 AI를 쓸까요?'), findsNothing);
+      expect(find.text('처방전이나 약 봉투의 글자가 잘 보이게 찍어 주세요.'), findsOneWidget);
+    },
+  );
+
+  testWidgets('when the shared server is down, a family key can go in', (
     tester,
   ) async {
+    await YaksonPreferences().writeSettings(
+      const AppSettings(aiAgreed: true, participant: 'BG-TEST01'),
+    );
+    answer = (request) async => http.Response(
+      jsonEncode({
+        'error': {'status': 'NOT_CONFIGURED'},
+      }),
+      403,
+    );
     await open(tester);
     await tap(tester, '내 약통');
     await tap(tester, '처방전 사진으로 등록\n약 봉지나 처방전을 찍으면 부기 AI가 읽어요');
-    expect(find.text('약 봉지·처방전 사진 읽기는 AI 키가 필요해요'), findsOneWidget);
-    expect(requests, isEmpty);
+    await tap(tester, '사진 찍기');
+    expect(find.text('약 봉지·처방전 사진 읽기는 지금 쓸 수 없어요'), findsOneWidget);
 
-    // The key can go in right there, and the photo reading goes on.
     await tap(tester, '키 넣기');
     expect(find.text('부기 AI 키'), findsOneWidget);
     await tester.enterText(
@@ -1405,9 +1462,7 @@ void main() {
       'test-key',
     );
     await tap(tester, '저장');
-    expect(find.text('처방전이나 약 봉투의 글자가 잘 보이게 찍어 주세요.'), findsOneWidget);
     expect((await YaksonPreferences().read()).settings.aiKey, 'test-key');
-    expect(requests, isEmpty);
   });
 
   testWidgets('a prescription photo becomes medicines after a check', (
