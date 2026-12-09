@@ -48,6 +48,27 @@ TextStyle type(
   height: height,
 );
 
+/// [text] with a word joiner (U+2060) between the letters of each word, so
+/// lines break only at spaces: "드시지" never ends up split as "드 / 시지".
+/// Only 한글, Latin letters and digits are joined; emoji stay as they are.
+String keepWords(String text) {
+  bool letter(int c) =>
+      (c >= 0xAC00 && c <= 0xD7A3) ||
+      (c >= 0x1100 && c <= 0x11FF) ||
+      (c >= 0x3130 && c <= 0x318F) ||
+      (c >= 0x30 && c <= 0x39) ||
+      (c >= 0x41 && c <= 0x5A) ||
+      (c >= 0x61 && c <= 0x7A);
+  final out = StringBuffer();
+  var last = 0;
+  for (final c in text.runes) {
+    if (letter(last) && letter(c)) out.write('\u2060');
+    out.writeCharCode(c);
+    last = c;
+  }
+  return out.toString();
+}
+
 Widget figmaIcon(String file, double size, {Color? color}) => SvgPicture.asset(
   'assets/figma/$file.svg',
   width: size,

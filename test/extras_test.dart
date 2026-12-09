@@ -16,6 +16,7 @@ import 'package:yakson_care/ranking.dart';
 import 'package:yakson_care/reminders.dart';
 import 'package:yakson_care/report.dart';
 import 'package:yakson_care/speech.dart';
+import 'package:yakson_care/tokens.dart';
 import 'package:yakson_care/voice.dart';
 
 MedicineDraft draft(String name, List<int> minutes, {DateTime? refill}) => (
@@ -501,5 +502,13 @@ void main() {
       AppSettings.fromJson({'aiKey': '', 'participant': ''}).voice.style,
       VoiceStyle.cute,
     );
+  });
+
+  test('words stay whole when a line wraps', () {
+    const j = '\u2060';
+    expect(keepWords('드시지 말고'), '드$j시$j지 말$j고');
+    expect(keepWords('오후 7:00, 2알'), '오$j후 7:0${j}0, 2$j알');
+    expect(keepWords('좋아요👍!'), '좋$j아$j요👍!');
+    expect(keepWords('좋아요 👍').replaceAll(j, ''), '좋아요 👍');
   });
 }

@@ -1770,6 +1770,7 @@ class _HomeState extends State<_Home> {
           '$feature${topicMarker(feature)} 부기 AI가 도와드려요. '
           '사진과 대화는 부기 서버를 거쳐 구글 Gemini로 보내 읽고, '
           '부기 서버에는 내용이 남지 않아요. '
+          '무료 서비스라 구글이 내용을 서비스 개선에 쓸 수 있어요. '
           '이름과 전화번호는 보내지 않아요.',
         ),
         actions: [
