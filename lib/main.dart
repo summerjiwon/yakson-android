@@ -93,7 +93,7 @@ class YaksonApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    title: '부기야, 부탁해!',
+    title: '부기온',
     debugShowCheckedModeBanner: false,
     locale: const Locale('ko'),
     supportedLocales: const [Locale('ko')],
@@ -1517,7 +1517,7 @@ class _HomeState extends State<_Home> {
       title: const Text('목소리로 부기 부르기'),
       content: const Text(
         '아이폰\n'
-        '1. "단축어" 앱 > + > "앱 열기" > 부기야, 부탁해! 선택\n'
+        '1. "단축어" 앱 > + > "앱 열기" > 부기온 선택\n'
         '2. 단축어 이름을 "부기야"로 저장\n'
         '3. "시리야, 부기야" 하고 말하면 앱이 열려요.\n\n'
         '안드로이드\n'
@@ -2063,7 +2063,7 @@ class _HomeState extends State<_Home> {
         _awayForTask = true;
         await SharePlus.instance.share(
           ShareParams(
-            subject: '부기야, 부탁해! 리빙랩 리포트 ${settings.participant}',
+            subject: '부기온 리빙랩 리포트 ${settings.participant}',
             files: [
               XFile.fromData(
                 Uint8List.fromList(utf8.encode(json)),
@@ -3351,7 +3351,7 @@ class _HomeState extends State<_Home> {
                   alignment: WrapAlignment.spaceBetween,
                   children: [
                     Text(
-                      '부기야, 부탁해! 체험판',
+                      '부기온 체험판',
                       style: type(15, c: YaksonColor.secondary),
                     ),
                     if (!_family)
