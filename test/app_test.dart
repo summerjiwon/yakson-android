@@ -105,6 +105,21 @@ Map<String, Object> forecast(int code, num temp, num high, num low, int rain) =>
       },
     };
 
+/// Text on screen as a person reads it. 부기's bubble keeps words whole with
+/// invisible word joiners (U+2060), which are left out here.
+Finder seen(Pattern text, {bool exact = false}) =>
+    find.byWidgetPredicate((widget) {
+      final data = switch (widget) {
+        Text(:final data?) => data,
+        Text(:final textSpan?) => textSpan.toPlainText(),
+        EditableText(:final controller) => controller.text,
+        _ => null,
+      };
+      if (data == null) return false;
+      final plain = data.replaceAll('\u2060', '');
+      return exact ? plain == text : plain.contains(text);
+    });
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final now = DateTime(2026, 12, 2, 8, 30);
@@ -595,7 +610,7 @@ void main() {
     await top(tester);
     expect(find.text('Lv.1 · 코인 $paid'), findsOneWidget);
     expect(spoken.last, contains('혈압약 잘 드셨어요'));
-    expect(find.textContaining('오늘 약을 모두 드셨어요'), findsOneWidget);
+    expect(seen('오늘 약을 모두 드셨어요'), findsOneWidget);
   });
 
   testWidgets('an unsure answer warns against an extra dose and pays nothing', (
@@ -848,8 +863,8 @@ void main() {
         Mission.walk.coins;
     expect(saved.boogi.coins, paid);
     await top(tester);
-    expect(find.textContaining('$paid'), findsWidgets);
-    expect(find.textContaining('미션 성공!'), findsOneWidget);
+    expect(seen('$paid'), findsWidgets);
+    expect(seen('미션 성공!'), findsOneWidget);
   });
 
   testWidgets('health records save and pay the health missions', (
@@ -876,7 +891,7 @@ void main() {
     for (var i = 1; i < Symptom.values.length; i++) {
       await tap(tester, '아니요');
     }
-    expect(find.textContaining('오늘 불편한 곳: 어지러움'), findsOneWidget);
+    expect(seen('오늘 불편한 곳: 어지러움'), findsOneWidget);
     expect((await prefs.read()).health.on(now).symptoms, {Symptom.dizzy});
   });
 
@@ -886,32 +901,32 @@ void main() {
     await open(tester);
     expect(find.text('지금 드실 약 오전 8:30'), findsOneWidget);
     expect(find.text('약 먹었어요'), findsOneWidget);
-    expect(find.textContaining('혈압약 드실 시간이에요'), findsOneWidget);
+    expect(seen('혈압약 드실 시간이에요'), findsOneWidget);
 
     final boogi = find.bySemanticsLabel(RegExp('^부기. 옆으로'));
     final body = tester.getRect(boogi);
     await tester.tapAt(body.topCenter + Offset(0, body.height * .2));
     await tester.pumpAndSettle();
-    expect(find.text('네…? 부르셨어요?'), findsOneWidget);
+    expect(seen('네…? 부르셨어요?', exact: true), findsOneWidget);
 
     await tester.dragFrom(body.center, const Offset(260, 0));
     await tester.pumpAndSettle();
-    expect(find.text('아이 좋아라. 더 쓰다듬어 주세요!'), findsOneWidget);
+    expect(seen('아이 좋아라. 더 쓰다듬어 주세요!', exact: true), findsOneWidget);
     expect((await prefs.read()).boogi.on(now).affection, 1);
 
     for (var meal = 0; meal < BoogiState.mealLimit; meal++) {
       await tap(tester, '밥 주기');
-      expect(find.text('냠냠, 맛있어요! 식사 꼭 챙기세요.'), findsOneWidget);
+      expect(seen('냠냠, 맛있어요! 식사 꼭 챙기세요.', exact: true), findsOneWidget);
     }
     expect((await prefs.read()).boogi.coins, 15, reason: 'meals are free');
     expect((await prefs.read()).boogi.on(now).meals, BoogiState.mealLimit);
     await tap(tester, '밥 주기');
-    expect(find.textContaining('오늘은 배불러요'), findsOneWidget);
+    expect(seen('오늘은 배불러요'), findsOneWidget);
 
     // 부기 comes back to the dose that is due.
     await tester.pump(const Duration(seconds: 10));
     await tester.pumpAndSettle();
-    expect(find.textContaining('혈압약 드실 시간이에요'), findsOneWidget);
+    expect(seen('혈압약 드실 시간이에요'), findsOneWidget);
 
     await tap(tester, '남포동 골목');
     expect(find.text('전포 카페거리'), findsOneWidget);
@@ -926,16 +941,13 @@ void main() {
   ) async {
     await oneMedicine(minute: 1425);
     await open(tester, clock: () => DateTime(2026, 12, 2, 22, 30));
-    expect(
-      find.textContaining('부기가 옆에 있을게요. 다음 약은 오후 11:45 혈압약이에요.'),
-      findsOneWidget,
-    );
-    expect(find.textContaining('주무세요'), findsNothing);
+    expect(seen('부기가 옆에 있을게요. 다음 약은 오후 11:45 혈압약이에요.'), findsOneWidget);
+    expect(seen('주무세요'), findsNothing);
     final boogi = find.bySemanticsLabel(RegExp('^부기. 옆으로'));
     await tester.tap(boogi);
     await tester.pumpAndSettle();
-    expect(find.textContaining('졸려요'), findsNothing);
-    expect(find.text('배를 누르시니 웃음이 나요!'), findsOneWidget);
+    expect(seen('졸려요'), findsNothing);
+    expect(seen('배를 누르시니 웃음이 나요!', exact: true), findsOneWidget);
     for (final (label, shown) in [
       ('건강', '건강'),
       ('내 약통', '설정'),
@@ -1002,7 +1014,7 @@ void main() {
       expect(shown(), matches(dressed));
     }
     await tester.pumpAndSettle();
-    expect(find.text('히히히, 간지러워요!'), findsOneWidget);
+    expect(seen('히히히, 간지러워요!', exact: true), findsOneWidget);
     expect(shown(), matches(dressed));
     for (final pose in ['cheer', 'proud', 'good', 'base']) {
       expect(picture(pose), findsNothing, reason: pose);
@@ -1010,7 +1022,7 @@ void main() {
 
     await tester.tapAt(tester.getTopLeft(boogi).translate(80, 50));
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.text('네…? 부르셨어요?'), findsOneWidget);
+    expect(seen('네…? 부르셨어요?', exact: true), findsOneWidget);
     expect(shown(), 'dress/hanbok_confused.png');
     await tester.pumpAndSettle();
     expect(picture('confused'), findsNothing);
@@ -1077,7 +1089,7 @@ void main() {
     await open(tester, clock: () => DateTime(2026, 12, 2, 13));
     expect(weatherAsked.single.queryParameters['latitude'], '35.163');
     expect(find.text('비 9°'), findsOneWidget);
-    expect(find.textContaining('우산 챙기시고'), findsOneWidget);
+    expect(seen('우산 챙기시고'), findsOneWidget);
 
     await tester.tap(find.text('비 9°'));
     await tester.pumpAndSettle();
@@ -1098,7 +1110,7 @@ void main() {
 
     await tap(tester, '부기가 날씨 알려 주기');
     expect((await YaksonPreferences().read()).settings.weather, isFalse);
-    expect(find.textContaining('사는 곳 고르기'), findsNothing);
+    expect(seen('사는 곳 고르기'), findsNothing);
   });
 
   testWidgets('a hospital visit is registered, reminded and told', (
@@ -1107,7 +1119,7 @@ void main() {
     await oneMedicine();
     await open(tester);
     await tap(tester, '내 약통');
-    expect(find.textContaining('진료 예약을 적어 두면'), findsOneWidget);
+    expect(seen('진료 예약을 적어 두면'), findsOneWidget);
     await tap(tester, '병원 가는 날 등록');
     await tap(tester, '저장');
     expect(find.text('병원 이름을 적어 주세요.'), findsOneWidget);
@@ -1163,7 +1175,7 @@ void main() {
       ), now),
     );
     await open(tester, clock: () => DateTime(2026, 12, 2, 15));
-    expect(find.textContaining('내일 오전 10:00 동네 내과 가는 날이에요'), findsOneWidget);
+    expect(seen('내일 오전 10:00 동네 내과 가는 날이에요'), findsOneWidget);
   });
 
   testWidgets('a visit later today comes before a missed dose', (tester) async {
@@ -1177,7 +1189,7 @@ void main() {
       ), now),
     );
     await open(tester, clock: () => DateTime(2026, 12, 3, 9, 30));
-    expect(find.textContaining('오늘 오전 10:00 동네 내과 가는 날이에요'), findsOneWidget);
+    expect(seen('오늘 오전 10:00 동네 내과 가는 날이에요'), findsOneWidget);
   });
 
   testWidgets('choose how 부기 sounds and hear it right away', (tester) async {
@@ -1408,7 +1420,7 @@ void main() {
       await tap(tester, '내 약통');
       await tap(tester, '처방전 사진으로 등록\n약 봉지나 처방전을 찍으면 부기 AI가 읽어요');
       expect(find.text('부기 AI를 쓸까요?'), findsOneWidget);
-      expect(find.textContaining('부기 서버에는 내용이 남지 않아요'), findsOneWidget);
+      expect(seen('부기 서버에는 내용이 남지 않아요'), findsOneWidget);
       expect(requests, isEmpty);
 
       await tap(tester, '쓸게요');

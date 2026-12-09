@@ -1015,7 +1015,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.3,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(18, weather == null ? 6 : 2, 12, 0),
+        padding: EdgeInsets.fromLTRB(10, weather == null ? 6 : 2, 12, 0),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.center,
           children: [
@@ -1025,33 +1025,50 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                     '지금 ${clockText(now)}, ${now.month}월 ${now.day}일 '
                     '${_weekdays[now.weekday - 1]}요일',
                 excludeSemantics: true,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      clockText(now),
-                      style: type(
-                        24,
-                        w: FontWeight.w800,
-                        c: ink,
-                      ).copyWith(shadows: shadows),
+                // A soft see-through card, so the time stays easy to read
+                // over a busy picture such as a steeple or a fountain.
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: night
+                          ? const Color(0x80000000)
+                          : const Color(0xC4FFFFFF),
+                      borderRadius: BorderRadius.circular(14),
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        '${now.month}월 ${now.day}일 '
-                        '${_weekdays[now.weekday - 1]}요일'
-                        '${weather == null ? ' · ${phase.label}' : ''}',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: type(
-                          15,
-                          w: FontWeight.w700,
-                          c: ink,
-                        ).copyWith(shadows: shadows),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(8, 1, 10, 2),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            clockText(now),
+                            style: type(
+                              24,
+                              w: FontWeight.w800,
+                              c: ink,
+                            ).copyWith(shadows: shadows),
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              '${now.month}월 ${now.day}일 '
+                              '${_weekdays[now.weekday - 1]}요일'
+                              '${weather == null ? ' · ${phase.label}' : ''}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: type(
+                                15,
+                                w: FontWeight.w700,
+                                c: ink,
+                              ).copyWith(shadows: shadows),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -1103,6 +1120,9 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   Widget _bubble() {
     final text = _text;
     final shown = math.min(_shown, text.length);
+    // Words stay whole on a line; the joiners are not counted while typing.
+    final words = keepWords(text);
+    final cut = keepWords(text.substring(0, shown)).length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       child: ConstrainedBox(
@@ -1124,16 +1144,16 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                     width: _width - 68,
                     child: shown >= text.length
                         ? Text(
-                            text,
+                            words,
                             textAlign: TextAlign.center,
                             style: type(21, w: FontWeight.w800, height: 1.4),
                           )
                         : Text.rich(
                             TextSpan(
                               children: [
-                                TextSpan(text: text.substring(0, shown)),
+                                TextSpan(text: words.substring(0, cut)),
                                 TextSpan(
-                                  text: text.substring(shown),
+                                  text: words.substring(cut),
                                   style: const TextStyle(
                                     color: Color(0x00000000),
                                   ),

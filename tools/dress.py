@@ -132,12 +132,81 @@ def beak(img, fr):
 
 PAD_TOP, PAD_SIDE = .2, .1
 
+def held(pose):
+    """What 부기 holds in front of its body: the big heart and the wings
+    hugging it in the love pose. The clothes go behind these, so they stay
+    exactly as in the original picture. Empty for poses without them."""
+    rgb, a = pose[..., :3], pose[..., 3]
+    red = (a > 200) & (rgb[..., 0] > 190) & (rgb[..., 1] < 110) & (rgb[..., 2] < 110)
+    lab, n = ndimage.label(red)
+    if n == 0:
+        return np.zeros(a.shape, bool)
+    sizes = ndimage.sum(red, lab, range(1, n + 1))
+    # the heart is held across the body: its middle is inside the body's box
+    bys, bxs = np.nonzero(body_region(pose))
+    def across(i):
+        ys, xs = np.nonzero(lab == i)
+        return (bxs.min() < xs.mean() < bxs.max()) and (bys.min() < ys.mean() < bys.max())
+    big = [i + 1 for i, s in enumerate(sizes) if s > 5000 and across(i + 1)]
+    if not big:
+        return np.zeros(a.shape, bool)
+    heart = np.isin(lab, big)
+    mx, mn = rgb.max(2), rgb.min(2)
+    light = (a > 200) & (mn > 150) & (mx - mn < 30)
+    llab, ln = ndimage.label(light)
+    lsizes = ndimage.sum(light, llab, range(1, ln + 1))
+    near = ndimage.binary_dilation(heart, iterations=25)
+    wings = [i + 1 for i, s in enumerate(lsizes)
+             if 1000 < s < .4 * lsizes.max() and near[llab == i + 1].any()]
+    front = heart | np.isin(llab, wings)
+    # a wing whose white runs into the belly is not its own region: the two
+    # wings hug the heart symmetrically, so mirror the found wing across the
+    # heart's middle and keep the white it lands on
+    if wings:
+        ys, xs = np.nonzero(heart)
+        mid = xs.min() + xs.max()
+        wy, wx = np.nonzero(np.isin(llab, wings))
+        mirror = np.zeros_like(front)
+        mx_ = mid - wx
+        ok = (mx_ >= 0) & (mx_ < front.shape[1])
+        mirror[wy[ok], mx_[ok]] = True
+        mirror = ndimage.binary_dilation(mirror, iterations=6) & light
+        front |= mirror
+    # join the parts across their outlines and fill what they enclose
+    front = ndimage.binary_closing(front, iterations=8)
+    return ndimage.binary_fill_holes(front) & (a > 0)
+
 def padded(img):
     H, W = img.shape[:2]
     t, sd = round(H * PAD_TOP), round(W * PAD_SIDE)
     out = np.zeros((H + t, W + 2 * sd, 4), np.float32)
     out[t:, sd:sd + W] = img
     return out
+
+def captions(pose, fp):
+    """The words and marks drawn beside 부기's head (안녕, Good!, 네..?,
+    두두 등장): small dark shapes that do not touch 부기. Hats go behind them."""
+    rgb, a = pose[..., :3], pose[..., 3]
+    ink = (a > 128) & (rgb.max(2) < 90)
+    whole = ndimage.binary_fill_holes(body_region(pose, share=.02))
+    near = ndimage.binary_dilation(whole, iterations=6)
+    lab, n = ndimage.label(ink)
+    if n == 0:
+        return np.zeros(a.shape, bool)
+    touch = set(np.unique(lab[near & ink])) - {0}
+    sizes = ndimage.sum(ink, lab, range(1, n + 1))
+    upper = fp['top'] + .45 * fp['h']
+    # the hair tuft and marks on the face sit over the head; words sit beside it
+    hy, hx = np.nonzero(whole[: int(fp['top'] + .3 * fp['h'])])
+    left, right = hx.min(), hx.max()
+    keep = []
+    for i, size in enumerate(sizes):
+        if i + 1 in touch or size > 4000:
+            continue
+        ys, xs = np.nonzero(lab == i + 1)
+        if ys.mean() < upper and not (left - 4 < xs.mean() < right + 4):
+            keep.append(i + 1)
+    return ndimage.binary_dilation(np.isin(lab, keep), iterations=2) & (a > 0)
 
 def dress(pose_name, outfit_name, sleeves=False):
     pose = padded(load(pose_name))
@@ -173,7 +242,8 @@ def dress(pose_name, outfit_name, sleeves=False):
     rmoved = warp(rlayer, scale, -(fp['angle'] - fb['angle']),
                   (fb['cy'], fb['cx']), dst, pose.shape[:2], stretch)[..., 0]
     body_p = ndimage.binary_dilation(body_region(pose), iterations=2)
-    on_body = (np.abs(rmoved - 1) < .5) & body_p
+    front = held(pose)
+    on_body = (np.abs(rmoved - 1) < .5) & body_p & ~front
     on_head = np.abs(rmoved - 2) < .5
     alpha = moved[..., 3] / 255 * (on_body | on_head)
     out = pose.copy()
@@ -185,7 +255,11 @@ def dress(pose_name, outfit_name, sleeves=False):
     face = (pose[..., 3] > 200) & (rgb[..., 0] > 200) & (rgb[..., 1] > 150) & (rgb[..., 2] < 90)
     face &= (np.arange(pose.shape[0])[:, None] < fp['top'] + .45 * fp['h'])
     top = ink & ~ndimage.binary_erosion(on_body, iterations=4) | face
+    # the outlines around what 부기 holds stay on top as well
+    top |= ink & ndimage.binary_dilation(front, iterations=6)
     out[top] = pose[top]
+    out[front] = pose[front]
+    words = captions(pose, fp)
     if hw['any']:
         bo = beak(based, fb)
         if pose_name == 'hero':
@@ -207,11 +281,33 @@ def dress(pose_name, outfit_name, sleeves=False):
             near = np.zeros_like(zone)
             near[: int(fp['top']) + 3, max(0, xs.min() - 40): xs.max() + 40] = True
             ink = rgb.max(2) < 80
-            drop = ((zone & ndimage.binary_dilation(red, iterations=3)) | (near & (red | ink))) & ~cover
+            drop = ((zone & ndimage.binary_dilation(red, iterations=3)) | (near & (red | ink))) & ~cover & ~words
             out[drop] = 0
         a = hm[..., 3:4] / 255
         out[..., :3] = hm[..., :3] * a + out[..., :3] * (1 - a)
         out[..., 3] = np.maximum(out[..., 3], hm[..., 3])
+        if hw['hat']:
+            # bits of the hair tuft and glasses that still peek out from under
+            # the hat: small pieces against its edge, above the hat's middle
+            hat = hm[..., 3] > 0
+            hy = np.nonzero(cover.any(1))[0]
+            mid = hy.min() + .6 * (hy.max() - hy.min())
+            edge = ndimage.binary_dilation(hat, iterations=8)
+            bits = (out[..., 3] > 0) & ~hat & ~words
+            lab, n = ndimage.label(bits, structure=np.ones((3, 3)))
+            for i, piece in enumerate(ndimage.find_objects(lab), 1):
+                mine = lab[piece] == i
+                if (piece[0].stop <= mid and mine.sum() < 3000
+                        and (edge[piece] & mine).any()):
+                    out[piece][mine] = 0
+        # where the words cross a hat, a white edge keeps them apart from it
+        letters = words & (pose[..., 3] > 128)
+        halo = ndimage.binary_dilation(letters, iterations=3) & ~letters & cover
+        out[halo] = (255, 255, 255, 255)
+    # the words beside 부기 stay readable on top of hats
+    a = pose[..., 3:4] / 255 * words[..., None]
+    out[..., :3] = pose[..., :3] * a + out[..., :3] * (1 - a)
+    out[..., 3] = np.maximum(out[..., 3], pose[..., 3] * words)
     return Image.fromarray(out.clip(0, 255).astype(np.uint8), 'RGBA')
 
 if __name__ == '__main__':
