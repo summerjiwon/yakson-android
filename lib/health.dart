@@ -37,6 +37,7 @@ class HealthDay {
     this.weight,
     this.checked = false,
     this.symptoms = const {},
+    this.outing = false,
   });
 
   final int water;
@@ -55,6 +56,10 @@ class HealthDay {
   /// Whether the symptom check was answered today.
   final bool checked;
   final Set<Symptom> symptoms;
+
+  /// Went out today: the phone was 200 m or more away from where the day
+  /// started, within ten hours.
+  final bool outing;
 
   bool get hasRecord =>
       water > 0 ||
@@ -77,6 +82,7 @@ class HealthDay {
     double? Function()? weight,
     bool? checked,
     Set<Symptom>? symptoms,
+    bool? outing,
   }) => HealthDay(
     water: water ?? this.water,
     walk: walk ?? this.walk,
@@ -88,6 +94,7 @@ class HealthDay {
     weight: weight == null ? this.weight : weight(),
     checked: checked ?? this.checked,
     symptoms: symptoms ?? this.symptoms,
+    outing: outing ?? this.outing,
   );
 
   factory HealthDay.fromJson(Map<String, dynamic> json) => HealthDay(
@@ -107,6 +114,7 @@ class HealthDay {
       for (final name in (json['symptoms'] as List<dynamic>).cast<String>())
         ...Symptom.values.where((symptom) => symptom.name == name),
     },
+    outing: json['outing'] == true,
   );
 
   Map<String, Object?> toJson() => {
@@ -120,6 +128,7 @@ class HealthDay {
     'weight': weight,
     'checked': checked,
     'symptoms': symptoms.map((symptom) => symptom.name).toList(),
+    if (outing) 'outing': true,
   };
 }
 

@@ -17,6 +17,8 @@ import 'package:yakson_care/family_care.dart';
 import 'package:yakson_care/family_ui.dart';
 import 'package:yakson_care/health.dart';
 import 'package:yakson_care/main.dart';
+import 'package:yakson_care/medicine_group.dart';
+import 'package:yakson_care/outing.dart';
 import 'package:yakson_care/preferences.dart';
 import 'package:yakson_care/ranking.dart';
 import 'package:yakson_care/reminders.dart';
@@ -25,7 +27,8 @@ import 'package:yakson_care/report.dart';
 class FakeReminders implements Reminders {
   final plans = <List<Reminder>>[];
   bool asked = false;
-  bool launched = false;
+  CallLaunch launch = CallLaunch.none;
+  int stopped = 0;
 
   List<Reminder> get last => plans.isEmpty ? const [] : plans.last;
 
@@ -36,7 +39,10 @@ class FakeReminders implements Reminders {
   Future<void> requestPermission() async => asked = true;
 
   @override
-  Future<bool> openedFromCall() async => launched;
+  Future<CallLaunch> callLaunch() async => launch;
+
+  @override
+  Future<void> stopRinging() async => stopped++;
 }
 
 /// Records into memory and remembers what was played.
@@ -181,6 +187,7 @@ void main() {
     bool useCurrentView = false,
     DateTime Function()? clock,
     PickImage? pick,
+    Locate? locate,
   }) async {
     if (!useCurrentView) {
       tester.view.devicePixelRatio = 1;
@@ -215,6 +222,7 @@ void main() {
           return careAnswer(request);
         }),
         voiceNotes: notes,
+        locate: locate ?? ({bool ask = false}) async => null,
         share: (file, json) async => shared.add(json),
         rankingClient: MockClient((request) async {
           ranked.add(request);
@@ -362,12 +370,15 @@ void main() {
     await open(tester);
 
     await tap(tester, '약 먹었어요');
-    expect(find.text('먹은 약을 선택해 주세요'), findsOneWidget);
+    expect(find.text('약 2개'), findsOneWidget);
+    await tap(tester, '일부만 먹었어요');
+    expect(find.text('먹은 약을 골라 주세요'), findsOneWidget);
     final dialog = find.byType(AlertDialog);
-    final one = find.descendant(of: dialog, matching: find.text('예시 가 먹었어요'));
+    final one = find.descendant(of: dialog, matching: find.text('예시 가'));
     await tester.ensureVisible(one);
     await tester.tap(one);
     await tester.pumpAndSettle();
+    await tap(tester, '고른 약 먹었어요');
 
     final saved = (await prefs.read()).book;
     expect(saved.history.values.map((dose) => dose.name), ['예시 가']);
@@ -461,7 +472,10 @@ void main() {
         find.descendant(of: dialog, matching: find.byType(MedicinePhoto)),
         findsOneWidget,
       );
-      final taken = find.descendant(of: dialog, matching: find.text('먹었어요'));
+      final taken = find.descendant(
+        of: dialog,
+        matching: find.text('먹었어요\n코인 10개'),
+      );
       await tester.ensureVisible(taken);
       await tester.tap(taken);
       await tester.pumpAndSettle();
@@ -508,7 +522,7 @@ void main() {
     expect(find.text('손녀 지민의 목소리 메시지'), findsOneWidget);
     await tap(tester, '다시 듣기');
     expect(notes.played.length, 3);
-    await tap(tester, '먹었어요');
+    await tap(tester, '먹었어요\n코인 10개');
     expect((await VoiceNoteBook.read()).turn, 1);
   });
 
@@ -596,15 +610,17 @@ void main() {
   testWidgets('taking a dose pays coins and 부기 praises aloud', (tester) async {
     final prefs = await oneMedicine();
     await open(tester);
-    expect(find.text('Lv.1 · 코인 0'), findsOneWidget);
+    // Opening the app pays the day's attendance straight away.
+    final attended = Mission.attendance.coins;
+    expect(find.text('Lv.1 · 코인 $attended'), findsOneWidget);
 
     await tap(tester, '약 먹었어요');
     expect(find.text('기억이 안 나요'), findsOneWidget);
-    await tap(tester, '먹었어요');
+    await tap(tester, '먹었어요\n코인 10개');
 
     final saved = await prefs.read();
     expect(saved.book.onDay(now).single.status(now), DoseStatus.taken);
-    final paid = BoogiState.dosePay + Mission.allDoses.coins;
+    final paid = attended + BoogiState.dosePay + Mission.allDoses.coins;
     expect(saved.boogi.coins, paid);
     expect(saved.boogi.claimedToday(Mission.allDoses, now), isTrue);
     await top(tester);
@@ -634,7 +650,7 @@ void main() {
 
     final saved = await prefs.read();
     expect(saved.book.onDay(now).single.status(now), DoseStatus.unsure);
-    expect(saved.boogi.coins, 0);
+    expect(saved.boogi.coins, Mission.attendance.coins);
     await tap(tester, '가족 화면');
     expect(find.text('확인이 필요해요'), findsOneWidget);
     expect(find.text('기억 안 남 · 확인 필요'), findsOneWidget);
@@ -671,13 +687,18 @@ void main() {
     await tap(tester, '나중에');
     expect(find.text('부기에게서 전화가 왔어요'), findsNothing);
     expect(spoken.last, contains('10분 뒤에 다시 전화할게요'));
-    expect(reminders.last.where((item) => item.title == '부기가 다시 전화했어요'), [
-      isA<Reminder>().having(
-        (item) => item.at,
-        'at',
-        DateTime(2026, 12, 2, 10, 10),
+    expect(
+      reminders.last.where(
+        (item) => item.title == '부기가 다시 전화했어요' && item.at.day == 2,
       ),
-    ]);
+      [
+        isA<Reminder>().having(
+          (item) => item.at,
+          'at',
+          DateTime(2026, 12, 2, 10, 10),
+        ),
+      ],
+    );
     clock = DateTime(2026, 12, 2, 10, 5);
     await tester.pump(const Duration(seconds: 16));
     await tester.pumpAndSettle();
@@ -689,7 +710,7 @@ void main() {
 
     await tap(tester, '받기');
     expect(find.text('부기의 복약 알림'), findsOneWidget);
-    await tap(tester, '먹었어요');
+    await tap(tester, '먹었어요\n코인 10개');
     expect(find.text('부기의 복약 알림'), findsNothing);
     await tester.pump(const Duration(seconds: 16));
     await tester.pumpAndSettle();
@@ -700,8 +721,10 @@ void main() {
     final prefs = YaksonPreferences();
     await prefs.writeBoogi(const BoogiState(coins: 65));
     await open(tester);
+    // Attendance is paid on opening; nobody has to find the button.
+    expect(seen('출석 코인 ${Mission.attendance.coins}개를 드렸어요'), findsOneWidget);
     await tap(tester, '부기');
-    await tap(tester, '출석 체크\n코인 ${Mission.attendance.coins}개');
+    await reveal(tester, find.text('출석 완료'));
     expect(find.text('출석 완료'), findsOneWidget);
     await tap(tester, '쓰다듬기\n오늘 0/5');
     await top(tester);
@@ -810,7 +833,10 @@ void main() {
     expect(body['p_participant'], saved.participant);
     expect(body['p_nickname'], '해운대 부기');
     expect(body['p_week_start'], '2026-11-30');
-    expect(body['p_week_points'], 10);
+    expect(
+      body['p_week_points'],
+      BoogiState.dosePay + Mission.attendance.coins,
+    );
     expect(body.keys, isNot(contains('p_name')));
     expect(submit.body, isNot(contains('01000000000')));
 
@@ -831,7 +857,6 @@ void main() {
     expect(find.text('오늘 0/6컵'), findsOneWidget);
     expect(find.text('오늘 0/30분'), findsOneWidget);
 
-    await tap(tester, '출석하기');
     for (var cup = 0; cup < 6; cup++) {
       await tap(tester, '물 한 컵 마셨어요');
     }
@@ -902,9 +927,25 @@ void main() {
     expect(find.text('지금 드실 약 오전 8:30'), findsOneWidget);
     expect(find.text('약 먹었어요'), findsOneWidget);
     expect(seen('혈압약 드실 시간이에요'), findsOneWidget);
+    // The attendance thanks shows only for a moment in front of the dose.
+    expect(seen('출석 코인 ${Mission.attendance.coins}개를 드렸어요'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 13));
+    await tester.pumpAndSettle();
+    expect(seen('출석 코인'), findsNothing);
+    expect(seen('혈압약 드실 시간이에요'), findsOneWidget);
 
-    final boogi = find.bySemanticsLabel(RegExp('^부기. 옆으로'));
-    final body = tester.getRect(boogi);
+    // Touch needs the picture's real size, so let it finish loading, and
+    // aim at where 부기 has walked to.
+    final boogi = find.descendant(
+      of: find.bySemanticsLabel(RegExp('^부기. 옆으로')),
+      matching: find.byType(Image),
+    );
+    await tester.runAsync(() async {
+      final picture = boogi.evaluate().first;
+      await precacheImage((picture.widget as Image).image, picture);
+    });
+    await tester.pumpAndSettle();
+    final body = tester.getRect(boogi.first);
     await tester.tapAt(body.topCenter + Offset(0, body.height * .2));
     await tester.pumpAndSettle();
     expect(seen('네…? 부르셨어요?', exact: true), findsOneWidget);
@@ -918,7 +959,11 @@ void main() {
       await tap(tester, '밥 주기');
       expect(seen('냠냠, 맛있어요! 식사 꼭 챙기세요.', exact: true), findsOneWidget);
     }
-    expect((await prefs.read()).boogi.coins, 15, reason: 'meals are free');
+    expect(
+      (await prefs.read()).boogi.coins,
+      15 + Mission.attendance.coins,
+      reason: 'meals are free',
+    );
     expect((await prefs.read()).boogi.on(now).meals, BoogiState.mealLimit);
     await tap(tester, '밥 주기');
     expect(seen('오늘은 배불러요'), findsOneWidget);
@@ -1280,7 +1325,7 @@ void main() {
     );
 
     await tap(tester, '약 먹었어요');
-    await tap(tester, '먹었어요');
+    await tap(tester, '먹었어요\n코인 10개');
     expect(
       reminders.last
           .where((item) => item.title == '부기가 다시 여쭤봐요')
@@ -1298,9 +1343,20 @@ void main() {
     tester,
   ) async {
     await oneMedicine();
-    reminders.launched = true;
+    reminders.launch = CallLaunch.answered;
     await open(tester);
     expect(find.text('부기의 복약 알림'), findsOneWidget);
+    expect(reminders.stopped, greaterThan(0));
+  });
+
+  testWidgets('a call that rang on the lock screen opens 부기\'s call screen', (
+    tester,
+  ) async {
+    await oneMedicine();
+    reminders.launch = CallLaunch.ringing;
+    await open(tester);
+    expect(find.text('부기에게서 전화가 왔어요'), findsOneWidget);
+    expect(reminders.stopped, greaterThan(0));
   });
 
   testWidgets('"부기야" voice requests record doses and answer questions', (
@@ -1545,10 +1601,234 @@ void main() {
     expect(report['format'], 'boogi-report-v1');
     expect(report['participant'], startsWith('BG-'));
     expect(shared.single, isNot(contains('secret-key')));
-    expect(report['boogi']['points'], 0);
+    expect(report['boogi']['points'], Mission.attendance.coins);
     expect(report['nickname'], isNull);
     expect(shared.single, isNot(contains('보라')));
     expect(shared.single, isNot(contains('01000000000')));
     expect((await prefs.read()).settings.participant, report['participant']);
+  });
+
+  testWidgets('a photo of the medicine pays 20 coins and shows to family', (
+    tester,
+  ) async {
+    final prefs = await oneMedicine();
+    PickImage pick = (_) async => null;
+    await open(tester, pick: (source) => pick(source));
+    final photoButton = '사진 찍고 먹었어요\n약 사진으로 인증하면 코인 ${BoogiState.photoPay}개';
+
+    await tap(tester, '약 먹었어요');
+    await tap(tester, photoButton);
+    expect(find.text('사진을 찍지 않았어요. 다시 눌러서 기록해 주세요.'), findsOneWidget);
+    expect(
+      (await prefs.read()).book.onDay(now).single.status(now),
+      DoseStatus.scheduled,
+    );
+
+    pick = (_) async => png;
+    await tap(tester, '약 먹었어요');
+    await tap(tester, photoButton);
+    final saved = await prefs.read();
+    final dose = saved.book.onDay(now).single;
+    expect(dose.status(now), DoseStatus.taken);
+    expect(dose.proof, isTrue);
+    expect(
+      saved.boogi.coins,
+      Mission.attendance.coins + BoogiState.photoPay + Mission.allDoses.coins,
+    );
+    expect(await ProofPhotos().on(now), {510: png});
+    expect(spoken.last, contains('사진 인증 고마워요'));
+    expect(
+      spoken.last,
+      contains('코인 ${BoogiState.photoPay + Mission.allDoses.coins}개'),
+    );
+
+    await tap(tester, '가족 화면');
+    await reveal(tester, find.text('사진으로 인증했어요'));
+    expect(find.text('사진으로 인증했어요'), findsOneWidget);
+  });
+
+  testWidgets('medicines show in groups, not one card each', (tester) async {
+    final prefs = YaksonPreferences();
+    final refill = DateTime(2026, 12, 4);
+    MedicineDraft draft(String name) => (
+      name: name,
+      note: '',
+      times: [(id: null, minute: 600)],
+      refill: refill,
+    );
+    await prefs.writeBook(
+      const DoseBook()
+          .saveMedicine(draft('슈가메트서방정'), now)
+          .saveMedicine(draft('다이크로질정'), now)
+          .saveMedicine(draft('듀비메트서방정'), now),
+    );
+    await open(tester);
+    expect(find.text('약이 곧 떨어져요'), findsOneWidget);
+    expect(find.text('2일 뒤 떨어지는 약'), findsOneWidget);
+    expect(find.text('· 당뇨약: 슈가메트서방정, 듀비메트서방정'), findsOneWidget);
+    expect(find.text('· 혈압약: 다이크로질정'), findsOneWidget);
+    expect(find.text('병원·약국 방문을 챙겨 주세요.'), findsOneWidget);
+    await reveal(tester, find.text('당뇨약: 슈가메트서방정, 듀비메트서방정'));
+    expect(find.text('혈압약: 다이크로질정'), findsOneWidget);
+
+    await tap(tester, '내 약통');
+    await reveal(tester, seen('당뇨약 2개 · 혈압약 1개'));
+    expect(seen('당뇨약 2개 · 혈압약 1개'), findsOneWidget);
+    await reveal(tester, find.text('당뇨약 2개'));
+    expect(find.text('당뇨약 2개'), findsOneWidget);
+    await reveal(tester, find.text('혈압약 1개'));
+    expect(find.text('혈압약 1개'), findsOneWidget);
+  });
+
+  testWidgets('a medicine group can be picked by hand', (tester) async {
+    await open(tester);
+    await tap(tester, '약 등록하기');
+    await tester.enterText(find.byType(TextFormField).first, '처음 보는 약');
+    await tester.pumpAndSettle();
+    expect(seen('그 밖의 약 (종류를 고르면'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField).first, '리피토정');
+    await tester.pumpAndSettle();
+    expect(find.text('고지혈증약 (이름으로 찾았어요)'), findsOneWidget);
+    await tap(tester, '종류 고르기');
+    expect(find.text('어떤 약이에요?'), findsOneWidget);
+    await tap(tester, '심장·혈전약');
+    expect(find.text('심장·혈전약'), findsOneWidget);
+    expect(seen('이름으로 찾았어요'), findsNothing);
+    await tap(tester, '복용 시간 추가');
+    await tap(tester, '확인');
+    await tap(tester, '약 저장');
+    final saved = (await YaksonPreferences().read()).book;
+    expect(saved.medicines.single.group, MedicineGroup.heart);
+  });
+
+  testWidgets('today\'s quests are done from the home screen', (tester) async {
+    final prefs = YaksonPreferences();
+    await open(tester);
+    await reveal(tester, find.text('오늘의 퀘스트'));
+    expect(find.text('앱을 열면 저절로 받아요'), findsOneWidget);
+    await tap(tester, '물 한 컵 마셨어요');
+    await tap(tester, '10분 걸었어요');
+    final saved = await prefs.read();
+    expect(saved.health.on(now).water, 1);
+    expect(saved.health.on(now).walk, 10);
+    expect(saved.boogi.coins, Mission.attendance.coins + Mission.health.coins);
+  });
+
+  testWidgets('the outing quest looks at the place only after agreeing', (
+    tester,
+  ) async {
+    var clock = now;
+    Spot? here = (lat: 35.1796, lon: 129.0756);
+    final asked = <bool>[];
+    await open(
+      tester,
+      clock: () => clock,
+      locate: ({bool ask = false}) async {
+        asked.add(ask);
+        return here;
+      },
+    );
+    expect(asked, isEmpty, reason: 'nothing is looked at before agreeing');
+    await tap(tester, '위치 확인 켜기');
+    expect(find.text('바깥 나들이 퀘스트를 켤까요?'), findsOneWidget);
+    await tap(tester, '켤게요');
+    expect(asked, [true]);
+    expect(seen('지금 계신 곳을 기억했어요'), findsOneWidget);
+    var outing = (await YaksonPreferences().read()).outing;
+    expect(outing.on, isTrue);
+    expect(outing.start, here);
+
+    // Two hours later, 330 m away.
+    here = (lat: 35.1826, lon: 129.0756);
+    clock = now.add(const Duration(hours: 2));
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(asked.last, isFalse, reason: 'no permission prompt on its own');
+    final saved = await YaksonPreferences().read();
+    expect(saved.outing.doneOn(clock), isTrue);
+    expect(saved.health.on(clock).outing, isTrue);
+    expect(saved.boogi.claimedToday(Mission.outing, clock), isTrue);
+    expect(spoken.last, contains('바깥 나들이 다녀오셨네요'));
+
+    await tap(tester, '내 약통');
+    await tap(tester, '설정');
+    final toggle = find.widgetWithText(SwitchListTile, '바깥 나들이 퀘스트');
+    await reveal(tester, toggle);
+    // Into the middle of the screen, clear of the dock.
+    await Scrollable.ensureVisible(tester.element(toggle), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    outing = (await YaksonPreferences().read()).outing;
+    expect(outing.on, isFalse);
+    expect(outing.start, isNull, reason: 'the place is forgotten');
+  });
+
+  testWidgets('a call can be switched to a quiet notification', (tester) async {
+    final prefs = await oneMedicine(minute: 600);
+    var clock = now;
+    await open(tester, clock: () => clock);
+    clock = DateTime(2026, 12, 2, 10, 0);
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.text('부기에게서 전화가 왔어요'), findsOneWidget);
+    await tap(tester, '전화가 번거로우면: 알림으로 받기');
+    expect(find.text('복약 기록 확인'), findsOneWidget);
+    expect((await prefs.read()).boogi.call, isFalse);
+    await tap(tester, '먹었어요\n코인 10개');
+    final plan = reminders.plans.last;
+    expect(plan.where((item) => item.daily).single.call, isFalse);
+    expect(plan.where((item) => item.title.contains('다시 전화')), isEmpty);
+  });
+
+  testWidgets('joining the living lab asks first, then sends on its own', (
+    tester,
+  ) async {
+    final prefs = await oneMedicine();
+    await prefs.writeGuardian(const Guardian('딸', '01000000000'));
+    await open(tester);
+    await tap(tester, '내 약통');
+    await tap(tester, '설정');
+    await tap(tester, '연구 참여하기');
+    expect(seen('위치는 보내지 않아요'), findsOneWidget);
+    expect(ranked.where((r) => r.url.path.contains('boogi_lab')), isEmpty);
+    await tap(tester, '동의하고 참여할게요');
+
+    expect(find.text('참여 정보'), findsOneWidget);
+    for (final answer in ['70~74세', '여자', '혼자 살아요', '고혈압', '당뇨', '조금 써요']) {
+      await tap(tester, answer);
+    }
+    await tap(tester, '저장');
+    expect(find.text('시작 설문'), findsOneWidget);
+    for (final answer in ['3일', '가끔 있어요', '조금 자신 없어요']) {
+      await tap(tester, answer);
+    }
+    await tap(tester, '저장');
+
+    await reveal(tester, find.text('참여 중 · 1일째'));
+    expect(find.text('참여 중 · 1일째'), findsOneWidget);
+    final sync = ranked.lastWhere((r) => r.url.path.endsWith('boogi_lab_sync'));
+    expect(sync.headers['apikey'], RankingServer.publishableKey);
+    final body = jsonDecode(sync.body) as Map<String, dynamic>;
+    final settings = (await prefs.read()).settings;
+    expect(body['p_participant'], settings.participant);
+    expect(body['p_secret'], settings.rankSecret);
+    final profile = body['p_profile'] as Map<String, dynamic>;
+    expect(profile['ageBand'], '70-74');
+    expect(profile['alone'], isTrue);
+    expect(profile['conditions'], ['bp', 'diabetes']);
+    expect(profile['pre'], containsPair('missedDays', 3));
+    expect(profile['medicines'], [
+      containsPair('group', MedicineGroup.pressure.name),
+    ]);
+    expect(sync.body, isNot(contains('01000000000')));
+    expect(sync.body, isNot(contains('어머님')));
+
+    await reveal(tester, find.text('연구 참여 그만하기'));
+    await tap(tester, '연구 참여 그만하기');
+    await tap(tester, '그만하기');
+    expect(ranked.last.url.path, endsWith('boogi_lab_leave'));
+    expect((await prefs.read()).lab.taking, isFalse);
+    expect(find.text('연구 참여를 그만했어요. 보낸 기록도 지웠어요.'), findsOneWidget);
   });
 }

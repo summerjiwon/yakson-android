@@ -49,6 +49,58 @@ class MedicinePhotos {
   }
 }
 
+/// Photos taken to show a medicine was taken, kept on the phone for a week
+/// so the family screen can show them. Never sent anywhere.
+class ProofPhotos {
+  ProofPhotos([SharedPreferencesAsync? prefs])
+    : _prefs = prefs ?? SharedPreferencesAsync();
+
+  final SharedPreferencesAsync _prefs;
+
+  static const prefix = 'yakson.proof.';
+  static const keepDays = 7;
+
+  /// Today's photos by the minute of the day they were for.
+  Future<Map<int, Uint8List>> on(DateTime day) async {
+    final today = '$prefix${_day(day)}.';
+    final keys = (await _prefs.getKeys()).where((key) => key.startsWith(today));
+    if (keys.isEmpty) return {};
+    final values = await _prefs.getAll(allowList: keys.toSet());
+    final photos = <int, Uint8List>{};
+    for (final MapEntry(:key, :value) in values.entries) {
+      final minute = int.tryParse(key.substring(today.length));
+      if (minute == null || value is! String) continue;
+      try {
+        photos[minute] = base64Decode(value);
+      } on FormatException {
+        continue;
+      }
+    }
+    return photos;
+  }
+
+  /// Saves the photo for the doses due at [due] and drops old ones.
+  Future<void> write(DateTime due, Uint8List photo) async {
+    if (photo.length > MedicinePhotos.maxBytes) {
+      throw const FormatException('Photo too big');
+    }
+    await _prefs.setString(
+      '$prefix${_day(due)}.${due.hour * 60 + due.minute}',
+      base64Encode(photo),
+    );
+    final oldest = _day(due.subtract(const Duration(days: keepDays)));
+    for (final key in await _prefs.getKeys()) {
+      if (!key.startsWith(prefix)) continue;
+      final day = key.substring(prefix.length).split('.').first;
+      if (day.compareTo(oldest) < 0) await _prefs.remove(key);
+    }
+  }
+
+  static String _day(DateTime time) =>
+      '${time.year}-${time.month.toString().padLeft(2, '0')}-'
+      '${time.day.toString().padLeft(2, '0')}';
+}
+
 /// One message a family member recorded for 부기's medicine call.
 class VoiceNote {
   const VoiceNote(this.id, this.label, this.path, this.at);

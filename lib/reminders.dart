@@ -36,13 +36,33 @@ class Reminder {
 /// Payload put on dose notifications so a tap opens 부기's call screen.
 const reminderPayload = 'boogi-call';
 
+/// The "받기" button on 부기's call notification.
+const answerAction = 'answer';
+
+/// How the app was opened.
+enum CallLaunch {
+  /// Not by 부기's call.
+  none,
+
+  /// By 부기's call ringing (the lock screen showed it, or it was tapped):
+  /// the call screen still asks to answer.
+  ringing,
+
+  /// By "받기" on the call notification: straight to the medicine.
+  answered,
+}
+
 const _doseBase = 10000;
 const _followBase = 20000;
 const _refillBase = 30000;
+const _recallBase = 45000;
 const _visitBase = 50000;
 
 /// Minutes after the dose time when 부기 checks again.
 const followUpMinutes = 30;
+
+/// Minutes after an unanswered call when 부기 calls once more.
+const recallMinutes = 10;
 
 String _names(Iterable<String> names) {
   final list = names.toSet().toList();
@@ -54,7 +74,15 @@ String _names(Iterable<String> names) {
 /// Dose times repeat daily, so the app does not need to be open for them.
 /// A follow-up is added only for open doses in the next two days,
 /// and refill warnings start three days before a supply runs out.
-List<Reminder> planReminders(DoseBook book, DateTime now, {bool call = true}) {
+///
+/// [snoozed] holds the doses the person put off with "나중에": their own
+/// snooze call replaces the automatic call-back.
+List<Reminder> planReminders(
+  DoseBook book,
+  DateTime now, {
+  bool call = true,
+  Set<String> snoozed = const {},
+}) {
   final plan = <Reminder>[];
 
   final byMinute = <int, List<(Medicine, MedicationSchedule)>>{};
@@ -85,6 +113,33 @@ List<Reminder> planReminders(DoseBook book, DateTime now, {bool call = true}) {
         call: call,
       ),
     );
+  }
+
+  // An unanswered call rings once more ten minutes later, like a person
+  // calling back.
+  if (call) {
+    final recall = <DateTime, List<String>>{};
+    for (final dose in book.near(now)) {
+      if (dose.status(now) != DoseStatus.scheduled) continue;
+      if (snoozed.contains(dose.key)) continue;
+      final at = dose.due.add(const Duration(minutes: recallMinutes));
+      if (!at.isAfter(now) || at.difference(now) > const Duration(days: 2)) {
+        continue;
+      }
+      recall.putIfAbsent(at, () => []).add(dose.name);
+    }
+    for (final at in recall.keys.toList()..sort()) {
+      final offset = calendarDay(at).difference(calendarDay(now)).inHours ~/ 24;
+      plan.add(
+        Reminder(
+          id: _recallBase + offset * 1440 + at.hour * 60 + at.minute,
+          at: at,
+          title: '부기가 다시 전화했어요',
+          body: '${_names(recall[at]!)} 드실 시간이에요. 받아서 "먹었어요"를 눌러 주세요.',
+          call: true,
+        ),
+      );
+    }
   }
 
   final open = <DateTime, List<String>>{};
@@ -180,16 +235,20 @@ abstract interface class Reminders {
   /// Asks for the notification permissions the plan needs.
   Future<void> requestPermission();
 
-  /// Whether the app was opened by tapping a 부기 call notification.
-  Future<bool> openedFromCall();
+  /// Whether the app was opened by 부기's call, and how.
+  Future<CallLaunch> callLaunch();
+
+  /// Stops a call notification that is still ringing, once the app is open
+  /// and shows the call itself.
+  Future<void> stopRinging();
 }
 
 /// Uses the phone's own notification and alarm system, so 부기 calls even
 /// when the app is closed.
 class DeviceReminders implements Reminders {
-  DeviceReminders({void Function()? onTap}) : _onTap = onTap;
+  DeviceReminders({void Function(CallLaunch how)? onTap}) : _onTap = onTap;
 
-  final void Function()? _onTap;
+  final void Function(CallLaunch how)? _onTap;
   final _plugin = FlutterLocalNotificationsPlugin();
   Future<bool>? _ready;
 
@@ -212,7 +271,12 @@ class DeviceReminders implements Reminders {
         ),
       ),
       onDidReceiveNotificationResponse: (response) {
-        if (response.payload == reminderPayload) _onTap?.call();
+        if (response.payload != reminderPayload) return;
+        _onTap?.call(
+          response.actionId == answerAction
+              ? CallLaunch.answered
+              : CallLaunch.ringing,
+        );
       },
     );
     return true;
@@ -241,11 +305,31 @@ class DeviceReminders implements Reminders {
   }
 
   @override
-  Future<bool> openedFromCall() async {
-    if (!await _init()) return false;
+  Future<CallLaunch> callLaunch() async {
+    if (!await _init()) return CallLaunch.none;
     final details = await _plugin.getNotificationAppLaunchDetails();
-    return details?.didNotificationLaunchApp == true &&
-        details?.notificationResponse?.payload == reminderPayload;
+    final response = details?.notificationResponse;
+    if (details?.didNotificationLaunchApp != true ||
+        response?.payload != reminderPayload) {
+      return CallLaunch.none;
+    }
+    return response?.actionId == answerAction
+        ? CallLaunch.answered
+        : CallLaunch.ringing;
+  }
+
+  @override
+  Future<void> stopRinging() async {
+    if (!await _init()) return;
+    final android = _android;
+    if (android == null) return;
+    for (final shown in await android.getActiveNotifications()) {
+      if (shown.channelId == _callChannel && shown.id != null) {
+        // This also drops the daily schedule; the app plans again right
+        // after (see the caller).
+        await _plugin.cancel(id: shown.id!);
+      }
+    }
   }
 
   @override
@@ -271,17 +355,33 @@ class DeviceReminders implements Reminders {
             : null,
         notificationDetails: NotificationDetails(
           android: reminder.call
-              ? const AndroidNotificationDetails(
-                  'boogi_call',
+              ? AndroidNotificationDetails(
+                  _callChannel,
                   '부기 전화',
-                  channelDescription: '약 먹을 시간에 부기가 전화처럼 울려요.',
+                  channelDescription: '약 먹을 시간에 부기가 전화처럼 계속 울려요.',
                   importance: Importance.max,
                   priority: Priority.max,
                   category: AndroidNotificationCategory.call,
                   fullScreenIntent: true,
+                  sound: const UriAndroidNotificationSound(
+                    'content://settings/system/ringtone',
+                  ),
                   audioAttributesUsage:
                       AudioAttributesUsage.notificationRingtone,
+                  enableVibration: true,
+                  vibrationPattern: Int64List.fromList([0, 1000, 1000, 1000]),
+                  // FLAG_INSISTENT: the ringtone repeats until answered, like
+                  // a phone call, for at most a minute.
+                  additionalFlags: Int32List.fromList([4]),
                   timeoutAfter: 60000,
+                  actions: const [
+                    AndroidNotificationAction(
+                      answerAction,
+                      '받기',
+                      showsUserInterface: true,
+                    ),
+                    AndroidNotificationAction('later', '나중에'),
+                  ],
                 )
               : const AndroidNotificationDetails(
                   'boogi_reminder',
@@ -298,6 +398,10 @@ class DeviceReminders implements Reminders {
   }
 }
 
+/// A new channel id: Android keeps a channel's sound once it is made, and
+/// the first channel had a short notification sound.
+const _callChannel = 'boogi_call_ring';
+
 /// Does nothing; used where the phone has no notification system.
 class NoReminders implements Reminders {
   const NoReminders();
@@ -309,5 +413,8 @@ class NoReminders implements Reminders {
   Future<void> requestPermission() async {}
 
   @override
-  Future<bool> openedFromCall() async => false;
+  Future<CallLaunch> callLaunch() async => CallLaunch.none;
+
+  @override
+  Future<void> stopRinging() async {}
 }

@@ -49,11 +49,29 @@ void main() {
       final follow = planReminders(
         book,
         now,
-      ).where((item) => !item.daily && item.title.contains('다시')).toList();
+      ).where((item) => !item.daily && item.title.contains('여쭤')).toList();
       expect(follow.map((item) => item.at), [
         DateTime(2026, 12, 2, 9, 0),
         DateTime(2026, 12, 3, 9, 0),
       ]);
+      // An unanswered call rings again ten minutes later.
+      final recall = planReminders(
+        book,
+        now,
+      ).where((item) => item.title.contains('다시 전화')).toList();
+      expect(recall.map((item) => item.at), [
+        DateTime(2026, 12, 2, 8, 40),
+        DateTime(2026, 12, 3, 8, 40),
+      ]);
+      expect(recall.every((item) => item.call), isTrue);
+      expect(
+        planReminders(
+          book,
+          now,
+          call: false,
+        ).where((item) => item.title.contains('다시 전화')),
+        isEmpty,
+      );
       final key = book.onDay(now).single.key;
       final taken = book.record(key, now);
       expect(

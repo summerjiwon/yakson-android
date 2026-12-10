@@ -1,7 +1,7 @@
 name: yakson_care
 description: Yakson Care mobile prototype.
 publish_to: none
-version: 0.2.2+4
+version: 0.2.3+5
 
 environment:
   sdk: ^3.11.0
@@ -16,6 +16,7 @@ dependencies:
   flutter_svg: ^2.2.4
   flutter_timezone: ^5.1.1
   flutter_tts: ^4.2.5
+  geolocator: ^14.0.1
   http: ^1.6.0
   image_picker: ^1.2.4
   path_provider: ^2.1.6

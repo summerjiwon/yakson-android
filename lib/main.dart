@@ -23,6 +23,11 @@ import 'forms.dart';
 import 'health.dart';
 import 'health_ui.dart';
 import 'interactions.dart';
+import 'lab.dart';
+import 'lab_ui.dart';
+import 'medicine_group.dart';
+import 'outing.dart';
+import 'outing_device.dart';
 import 'preferences.dart';
 import 'ranking.dart';
 import 'reminders.dart';
@@ -60,6 +65,7 @@ class YaksonApp extends StatelessWidget {
     this.weatherClient,
     this.careClient,
     this.voiceNotes,
+    this.locate,
   });
 
   final DateTime Function() now;
@@ -90,6 +96,9 @@ class YaksonApp extends StatelessWidget {
 
   /// Records and plays family voice messages. Defaults to the device.
   final VoiceNoteDevice? voiceNotes;
+
+  /// Reads where the phone is, for the outing quest.
+  final Locate? locate;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -129,6 +138,7 @@ class YaksonApp extends StatelessWidget {
       weatherClient: weatherClient,
       careClient: careClient,
       voiceNotes: voiceNotes,
+      locate: locate,
     ),
   );
 }
@@ -147,6 +157,7 @@ class _Home extends StatefulWidget {
     required this.weatherClient,
     required this.careClient,
     required this.voiceNotes,
+    required this.locate,
   });
 
   final DateTime Function() now;
@@ -161,12 +172,13 @@ class _Home extends StatefulWidget {
   final http.Client? weatherClient;
   final http.Client? careClient;
   final VoiceNoteDevice? voiceNotes;
+  final Locate? locate;
 
   @override
   State<_Home> createState() => _HomeState();
 }
 
-enum _Answer { taken, unsure, notYet }
+enum _Answer { taken, photo, some, unsure, notYet }
 
 class _HomeState extends State<_Home> {
   static const _phone = MethodChannel('yaksoncare/phone');
@@ -205,6 +217,10 @@ class _HomeState extends State<_Home> {
 
   /// "부기야" listening while the home screen is open.
   Timer? _earTimer;
+
+  /// The day's attendance thanks, shown for a moment ahead of 부기's line.
+  String? _greeting;
+  Timer? _greetingTimer;
   bool _earListening = false;
   bool _resumed = true;
   final _homeScroll = ScrollController();
@@ -219,6 +235,10 @@ class _HomeState extends State<_Home> {
   /// Medicine photos by medicine id, kept on the phone.
   final _photoStore = MedicinePhotos();
   Map<int, Uint8List> _photos = {};
+
+  /// Today's proof photos by minute of the day, for the family screen.
+  final _proofs = ProofPhotos();
+  Map<int, Uint8List> _proofPhotos = {};
 
   /// Family voice messages that play after 부기's call.
   VoiceNoteBook _notes = const VoiceNoteBook();
@@ -262,6 +282,7 @@ class _HomeState extends State<_Home> {
         _resumed = true;
         _earNext();
         _refresh();
+        unawaited(_openedLab());
         if (_awayForTask) {
           _awayForTask = false;
         } else {
@@ -271,7 +292,7 @@ class _HomeState extends State<_Home> {
     );
     _reminders =
         widget.reminders ??
-        (kIsWeb ? const NoReminders() : DeviceReminders(onTap: _answerNow));
+        (kIsWeb ? const NoReminders() : DeviceReminders(onTap: _openedByCall));
     unawaited(_load());
   }
 
@@ -283,6 +304,123 @@ class _HomeState extends State<_Home> {
     unawaited(_pushRank());
     unawaited(_readWeather());
     unawaited(_syncCare());
+    unawaited(_syncLab());
+    unawaited(_attendToday());
+    unawaited(_checkOuting());
+  }
+
+  /// Opening the app is the attendance: its coins come on their own, once a
+  /// day, without looking for a button.
+  Future<void> _attendToday() async {
+    final now = widget.now();
+    if (!_loaded || _busy || _boogi.claimedToday(Mission.attendance, now)) {
+      return;
+    }
+    final next = _boogi.claim(Mission.attendance, now);
+    final up = _boogi.levelUp(next);
+    if (!await _saveBoogi(next) || !mounted) return;
+    if (up != null) {
+      _say(BoogiLine(BoogiArt.hero.asset, up), aloud: !_dialogOpen);
+      return;
+    }
+    // Said for a moment in front of what matters now (a dose that is due,
+    // rain, a visit), which stays in the bubble.
+    final thanks = BoogiLine(
+      BoogiArt.proud.asset,
+      '오늘도 와 주셨네요! 출석 코인 ${Mission.attendance.coins}개를 드렸어요.',
+    );
+    _greetingTimer?.cancel();
+    setState(() => _greeting = thanks.text);
+    _greetingTimer = Timer(const Duration(seconds: 12), () {
+      if (mounted) setState(() => _greeting = null);
+    });
+    if (!_dialogOpen && _recordable(now).isEmpty) {
+      unawaited(_speak(thanks.text));
+    }
+  }
+
+  /// Looks where the phone is, at most every 15 minutes unless [ask], and
+  /// completes the outing quest when the person has gone out. [ask] also
+  /// asks for the location permission and says what it found.
+  Future<void> _checkOuting({bool ask = false}) async {
+    final now = widget.now();
+    if (!_loaded || !_outing.on || _outingBusy) return;
+    if (_outing.doneOn(now)) {
+      if (ask) _say(BoogiLine(BoogiArt.love.asset, '오늘은 벌써 나들이를 다녀오셨어요!'));
+      return;
+    }
+    final last = _outingAt;
+    if (!ask &&
+        last != null &&
+        now.difference(last) < const Duration(minutes: 15)) {
+      return;
+    }
+    _outingBusy = true;
+    _outingAt = now;
+    try {
+      final spot = await (widget.locate ?? deviceLocate)(ask: ask);
+      if (!mounted) return;
+      if (spot == null) {
+        if (ask) _notice('위치를 확인할 수 없어요. 위치 권한과 GPS를 켜 주세요.');
+        return;
+      }
+      final next = _outing.add(spot, widget.now());
+      final went = next.doneOn(now) && !_outing.doneOn(now);
+      final saved = await _write(
+        () => _prefs.writeOuting(next),
+        () => _outing = next,
+      );
+      if (!saved || !mounted) return;
+      if (went) {
+        final gained = await _saveHealth(
+          _health.on(widget.now()).copyWith(outing: true),
+          announce: false,
+        );
+        if (gained == null || !mounted) return;
+        _say(
+          BoogiLine(
+            BoogiArt.hero.asset,
+            '바깥 나들이 다녀오셨네요! 퀘스트 성공'
+            '${gained > 0 ? ', 코인 $gained개를 받았어요.' : '이에요.'}',
+          ),
+        );
+      } else if (ask) {
+        _say(
+          BoogiLine(
+            BoogiArt.teacher.asset,
+            next.farthest == 0
+                ? '지금 계신 곳을 기억했어요. 여기서 200미터 넘게 다녀오시면 퀘스트 성공이에요.'
+                : '아직 가까이 계세요. 지금까지 ${next.farthest}미터 다녀오셨어요.',
+          ),
+        );
+      }
+    } finally {
+      _outingBusy = false;
+    }
+  }
+
+  /// Turns the outing quest on after saying what it looks at.
+  Future<void> _turnOutingOn() async {
+    final agreed = await _ask(
+      '바깥 나들이 퀘스트를 켤까요?',
+      '앱을 열 때와 부기가 전화할 때 휴대폰 위치를 잠깐 봐요. '
+          '하루 처음 본 곳(보통 집)에서 10시간 안에 200미터 넘게 다녀오시면 '
+          '퀘스트 성공이에요. 위치는 이 휴대폰에만 오늘 하루 두고 어디에도 보내지 않아요. '
+          '연구에 참여하셨다면 나들이를 다녀왔는지만 보내요.',
+      '켤게요',
+    );
+    if (!agreed || !mounted) return;
+    final next = _outing.turned(true);
+    if (!await _write(() => _prefs.writeOuting(next), () => _outing = next) ||
+        !mounted) {
+      return;
+    }
+    await _checkOuting(ask: true);
+  }
+
+  Future<void> _turnOutingOff() async {
+    final next = _outing.turned(false);
+    await _write(() => _prefs.writeOuting(next), () => _outing = next);
   }
 
   /// Tells the server today's dose times when they changed, and that the
@@ -464,6 +602,159 @@ class _HomeState extends State<_Home> {
     _rankSent = null;
   }
 
+  LabProfile _lab = const LabProfile();
+
+  /// The outing quest's check of where the day started.
+  OutingCheck _outing = const OutingCheck();
+  DateTime? _outingAt;
+  bool _outingBusy = false;
+  late final _labServer = LabServer(client: widget.rankingClient);
+  String? _labSent;
+  DateTime? _labTried;
+  bool _labBusy = false;
+
+  String get _os => kIsWeb ? 'web' : defaultTargetPlatform.name;
+
+  Future<void> _saveLab(LabProfile lab) async {
+    try {
+      await _prefs.writeLab(lab);
+    } on Object {
+      return;
+    }
+    if (mounted) setState(() => _lab = lab);
+  }
+
+  /// Counts an opening of the app for the research records.
+  Future<void> _openedLab() async {
+    if (!_loaded || !_lab.taking) return;
+    await _saveLab(_lab.opened(widget.now()));
+    unawaited(_syncLab());
+  }
+
+  /// Sends the research records of the last two weeks when they changed
+  /// (at most once a minute) and at least every six hours. Quiet unless
+  /// [report]: it simply tries again on a later refresh.
+  Future<bool> _syncLab({bool report = false}) async {
+    final lab = _lab;
+    final settings = _settings;
+    if (!_loaded || !lab.taking || _labBusy) return false;
+    if (settings.participant.isEmpty || settings.rankSecret.isEmpty) {
+      return false;
+    }
+    final now = widget.now();
+    final payload = labPayload(
+      participant: settings.participant,
+      secret: settings.rankSecret,
+      lab: lab,
+      district: settings.district,
+      book: _book,
+      health: _health,
+      boogi: _boogi,
+      now: now,
+      os: _os,
+      outing: _outing.on,
+    );
+    final key = jsonEncode(payload);
+    final sentAt = lab.sentAt;
+    final stale =
+        sentAt == null || now.difference(sentAt) > const Duration(hours: 6);
+    if (!report) {
+      if (key == _labSent && !stale) return true;
+      final tried = _labTried;
+      if (tried != null && now.difference(tried) < const Duration(minutes: 1)) {
+        return false;
+      }
+    }
+    _labBusy = true;
+    _labTried = now;
+    try {
+      await _labServer.sync(payload);
+      _labSent = key;
+      await _saveLab(_lab.copyWith(sentAt: now));
+      if (report) _notice('연구 기록을 보냈어요.');
+      return true;
+    } on LabException catch (error) {
+      if (report) _notice('${error.message} 인터넷이 되면 자동으로 다시 보내요.');
+      return false;
+    } finally {
+      _labBusy = false;
+    }
+  }
+
+  /// Agreeing to the research: a consent page, the questions about the
+  /// person and the starting survey. Records then go on their own.
+  Future<void> _joinLab() async {
+    final agreed = await Navigator.of(
+      context,
+    ).push<bool>(MaterialPageRoute(builder: (_) => const LabConsentPage()));
+    if (agreed != true || !mounted) return;
+    var settings = _settings.withParticipant(Random.secure());
+    if (settings.rankSecret.isEmpty) {
+      settings = settings.copyWith(rankSecret: newRankSecret());
+    }
+    if (!await _write(
+      () => _prefs.writeSettings(settings),
+      () => _settings = settings,
+    )) {
+      return;
+    }
+    await _saveLab(LabProfile(joined: widget.now()).opened(widget.now()));
+    await _editLabProfile();
+    if (mounted && _lab.pre == null) await _labSurvey(end: false);
+    if (!mounted) return;
+    await _syncLab(report: true);
+    _say(BoogiLine(BoogiArt.love.asset, '연구에 함께해 주셔서 고마워요! 약 챙기는 건 부기가 도울게요.'));
+  }
+
+  Future<void> _editLabProfile() async {
+    final lab = await Navigator.of(context).push<LabProfile>(
+      MaterialPageRoute(builder: (_) => LabProfilePage(initial: _lab)),
+    );
+    if (lab == null || !mounted) return;
+    await _saveLab(lab);
+    unawaited(_syncLab());
+  }
+
+  Future<void> _labSurvey({required bool end}) async {
+    final survey = await Navigator.of(context).push<LabSurvey>(
+      MaterialPageRoute(
+        builder: (_) => LabSurveyPage(end: end, now: widget.now),
+      ),
+    );
+    if (survey == null || !mounted) return;
+    await _saveLab(
+      end ? _lab.copyWith(post: survey) : _lab.copyWith(pre: survey),
+    );
+    unawaited(_syncLab());
+    if (end) _notice('끝 설문을 저장했어요. 고마워요!');
+  }
+
+  Future<void> _leaveLab() async {
+    if (!await _ask(
+          '연구 참여를 그만할까요?',
+          '그때까지 보낸 기록도 연구 서버에서 지워요. 앱은 그대로 쓸 수 있어요.',
+          '그만하기',
+        ) ||
+        !mounted) {
+      return;
+    }
+    try {
+      await _labServer.leave(
+        participant: _settings.participant,
+        secret: _settings.rankSecret,
+      );
+    } on LabException catch (error) {
+      _notice('${error.message} 인터넷이 될 때 다시 눌러 주세요.');
+      return;
+    }
+    await _write(
+      () => _prefs.reset(DataSection.lab),
+      () => _lab = const LabProfile(),
+    );
+    _labSent = null;
+    _notice('연구 참여를 그만했어요. 보낸 기록도 지웠어요.');
+  }
+
   Future<void> _openRanking() => Navigator.of(context).push<void>(
     MaterialPageRoute(
       builder: (_) => StatefulBuilder(
@@ -485,7 +776,15 @@ class _HomeState extends State<_Home> {
   Future<void> _syncReminders() async {
     final now = widget.now();
     final plan = [
-      ...planReminders(_book, now, call: _boogi.call),
+      ...planReminders(
+        _book,
+        now,
+        call: _boogi.call,
+        snoozed: {
+          for (final MapEntry(:key, :value) in _snoozed.entries)
+            if (value.isAfter(now)) key,
+        },
+      ),
       for (final MapEntry(:key, :value) in _snoozed.entries)
         if (value.isAfter(now))
           Reminder(
@@ -518,15 +817,39 @@ class _HomeState extends State<_Home> {
           ?.name ??
       '약';
 
-  /// Opened from a 부기 notification: the ring already happened, so go
-  /// straight to asking about the medicine.
-  void _answerNow() {
+  /// Opened by 부기's call notification. "받기" goes straight to asking
+  /// about the medicine; otherwise (the lock screen showed the call, or it
+  /// was tapped) 부기's call screen asks to answer, as a phone call would.
+  void _openedByCall(CallLaunch how) {
     if (!_loaded || !mounted) return;
     final due = _recordable(widget.now());
     if (due.isEmpty) return;
     final group = due.where((dose) => dose.due == due.first.due).toList();
     _seen.addAll(group.map((dose) => dose.key));
-    unawaited(_record(group, call: true));
+    unawaited(_stopRinging());
+    if (how == CallLaunch.ringing && _boogi.call) {
+      unawaited(_ring(group, via: 'call'));
+    } else {
+      unawaited(
+        _record(
+          group,
+          call: true,
+          via: how == CallLaunch.answered ? 'call' : 'alarm',
+        ),
+      );
+    }
+  }
+
+  /// The app shows the call now, so the phone's ringing stops, and the
+  /// daily alarms are planned again.
+  Future<void> _stopRinging() async {
+    try {
+      await _reminders.stopRinging();
+    } on Object {
+      return;
+    }
+    _planned = null;
+    await _syncReminders();
   }
 
   @override
@@ -536,6 +859,7 @@ class _HomeState extends State<_Home> {
     _homeScroll.dispose();
     unawaited(_voiceEngine?.stop());
     _earTimer?.cancel();
+    _greetingTimer?.cancel();
     unawaited(_device?.stop());
     super.dispose();
   }
@@ -566,19 +890,23 @@ class _HomeState extends State<_Home> {
     for (final dose in group) {
       _snoozed.remove(dose.key);
     }
-    unawaited(_boogi.call ? _ring(group) : _record(group, call: true));
+    unawaited(
+      _boogi.call ? _ring(group) : _record(group, call: true, via: 'alarm'),
+    );
   }
 
   /// Shows 부기's incoming call. Answering asks about the medicine; later
-  /// rings again in ten minutes.
-  Future<void> _ring(List<Dose> doses) async {
+  /// rings again in ten minutes; "알림으로" turns calls into quiet
+  /// notifications from now on.
+  Future<void> _ring(List<Dose> doses, {String via = 'call'}) async {
     if (_dialogOpen) return;
-    final names = doses.map((dose) => dose.name).join(', ');
+    final names = _doseWords(doses);
     _dialogOpen = true;
+    unawaited(_stopRinging());
     var rings = 0;
-    final bool? answered;
+    final CallAnswer? answered;
     try {
-      answered = await Navigator.of(context).push<bool>(
+      answered = await Navigator.of(context).push<CallAnswer>(
         MaterialPageRoute(
           fullscreenDialog: true,
           builder: (_) => BoogiCallScreen(
@@ -605,8 +933,15 @@ class _HomeState extends State<_Home> {
       _dialogOpen = false;
     }
     if (!mounted) return;
-    if (answered == true) {
-      await _record(doses, call: true);
+    if (answered == CallAnswer.quiet) {
+      await _saveBoogi(_boogi.copyWith(call: false));
+      if (!mounted) return;
+      _notice('이제부터 전화 대신 조용한 알림으로 알려 드려요. 설정에서 다시 바꿀 수 있어요.');
+      await _record(doses, via: 'alarm');
+      return;
+    }
+    if (answered == CallAnswer.answer) {
+      await _record(doses, call: true, via: via);
       return;
     }
     final at = widget.now().add(const Duration(minutes: 10));
@@ -636,6 +971,8 @@ class _HomeState extends State<_Home> {
         _boogi = saved.boogi;
         _health = saved.health;
         _settings = saved.settings;
+        _lab = saved.lab;
+        _outing = saved.outing;
         _loaded = true;
       });
       _seen.addAll(_due(widget.now()).map((dose) => dose.key));
@@ -643,10 +980,15 @@ class _HomeState extends State<_Home> {
       unawaited(_syncReminders());
       unawaited(_pushRank());
       unawaited(_readWeather());
-      if (await _reminders.openedFromCall()) {
-        _answerNow();
-      } else {
-        _listenOnOpen();
+      unawaited(_openedLab());
+      unawaited(_classifyUnknown());
+      unawaited(_attendToday());
+      unawaited(_checkOuting());
+      switch (await _reminders.callLaunch()) {
+        case CallLaunch.none:
+          _listenOnOpen();
+        case final how:
+          _openedByCall(how);
       }
       _earNext();
     } on DamagedSection catch (error) {
@@ -666,11 +1008,15 @@ class _HomeState extends State<_Home> {
       (_) => const VoiceNoteBook(),
     );
     final care = await CareLink.read().catchError((_) => null);
+    final proofs = await _proofs
+        .on(widget.now())
+        .catchError((_) => <int, Uint8List>{});
     if (!mounted) return;
     setState(() {
       _photos = photos;
       _notes = notes;
       _careLink = care;
+      _proofPhotos = proofs;
     });
     unawaited(_syncCare());
   }
@@ -804,28 +1150,60 @@ class _HomeState extends State<_Home> {
         _book = book;
       });
 
+  /// Names already asked about in this run, so a failure is not retried on
+  /// every refresh.
+  final _classifyTried = <String>{};
+
+  /// Asks 부기 AI what the medicines the name table does not know are for,
+  /// once the person has agreed to use 부기 AI. Nothing is asked otherwise.
+  Future<void> _classifyUnknown() async {
+    if (!_settings.hasAi &&
+        !(_settings.aiAgreed && _settings.participant.isNotEmpty)) {
+      return;
+    }
+    final names = {
+      for (final medicine in _book.medicines)
+        if (medicine.active &&
+            medicine.group == null &&
+            guessGroup(medicine.name) == null &&
+            !_classifyTried.contains(medicine.name))
+          medicine.name,
+    }.toList();
+    if (names.isEmpty) return;
+    _classifyTried.addAll(names);
+    final Map<String, MedicineGroup> found;
+    try {
+      found = await _ai.classify(names);
+    } on Object {
+      return;
+    }
+    if (!mounted || found.isEmpty) return;
+    await _saveBook(
+      _book.withGroups({
+        for (final medicine in _book.medicines)
+          if (medicine.group == null)
+            if (found[medicine.name] case final MedicineGroup group)
+              medicine.id: group,
+      }),
+    );
+  }
+
   Future<bool> _saveBoogi(BoogiState boogi) =>
       _write(() => _prefs.writeBoogi(boogi), () => _boogi = boogi);
 
   /// Saves 부기 and announces a level-up when it happens.
   Future<void> _grow(BoogiState next, BoogiLine line) async {
-    final before = _boogi.level;
+    final up = _boogi.levelUp(next);
     if (!await _saveBoogi(next) || !mounted) return;
-    _say(
-      next.level > before
-          ? BoogiLine(BoogiArt.hero.asset, '두두등장! 부기가 레벨 ${next.level}이 됐어요!')
-          : line,
-    );
+    _say(up != null ? BoogiLine(BoogiArt.hero.asset, up) : line);
   }
 
   /// Saves care given on 부기's stage. The stage itself shows how 부기
   /// feels, so only a level-up is announced here.
   Future<void> _care(BoogiState next) async {
-    final before = _boogi.level;
+    final up = _boogi.levelUp(next);
     if (!await _saveBoogi(next) || !mounted) return;
-    if (next.level > before) {
-      _say(BoogiLine(BoogiArt.hero.asset, '두두등장! 부기가 레벨 ${next.level}이 됐어요!'));
-    }
+    if (up != null) _say(BoogiLine(BoogiArt.hero.asset, up));
   }
 
   void _showToday() {
@@ -893,8 +1271,10 @@ class _HomeState extends State<_Home> {
           refills: [
             for (final medicine in _book.medicines)
               if (medicine.daysLeft(now) case final int days when days <= 3)
-                (medicine.name, days),
+                medicine,
           ],
+          groupOf: _book.groupOf,
+          quests: QuestCard(state: _boogi, now: now, steps: _missionSteps(now)),
           controller: _homeScroll,
           onScan: _scan,
           stage: BoogiStage(
@@ -936,11 +1316,16 @@ class _HomeState extends State<_Home> {
             now: widget.now,
             photo: medicine == null ? null : _photos[medicine.id],
             pickPhoto: _pickPhoto,
-            onSave: (draft, photo) async {
+            onSave: (draft, photo, group) async {
               final before = checkInteractions(_book.medicines).length;
               final id = medicine?.id ?? _book.nextId;
               final saved = await _saveBook(
-                _book.saveMedicine(draft, widget.now(), previous: medicine),
+                _book.saveMedicine(
+                  draft,
+                  widget.now(),
+                  previous: medicine,
+                  group: group,
+                ),
               );
               if (saved && photo != null) {
                 try {
@@ -962,6 +1347,7 @@ class _HomeState extends State<_Home> {
                 WidgetsBinding.instance.addPostFrameCallback(
                   (_) => unawaited(_warnInteractions(before)),
                 );
+                unawaited(_classifyUnknown());
               }
               return saved;
             },
@@ -1080,14 +1466,26 @@ class _HomeState extends State<_Home> {
         (doses.firstWhere((dose) => dose.medicineId == id).name, photo),
   ];
 
-  /// Asks whether the medicine was taken: yes, not yet, or can't remember.
-  Future<void> _record(List<Dose> doses, {bool call = false}) async {
+  /// The medicines of [doses] in a few words: their names when there are
+  /// one or two, otherwise how many of each kind ("당뇨약 2개 · 혈압약 1개").
+  String _doseWords(List<Dose> doses) => doses.length <= 2
+      ? doses.map((dose) => dose.name).join(', ')
+      : groupSummary(groupBy<Dose>(doses, _book.groupOf));
+
+  /// Asks whether the medicine was taken: all of it with one tap (with a
+  /// photo for more coins), some of it, not yet, or can't remember.
+  /// [via] says how the dose came to be recorded, for the research records.
+  Future<void> _record(
+    List<Dose> doses, {
+    bool call = false,
+    String via = 'app',
+  }) async {
     if (_dialogOpen) return;
-    final names = doses.map((dose) => dose.name).join(', ');
+    final words = _doseWords(doses);
     final note = call ? _notes.current : null;
     if (call) {
       unawaited(
-        _speak('$_displayName, $names 드실 시간이에요.').then((_) async {
+        _speak('$_displayName, $words 드실 시간이에요.').then((_) async {
           // Not over a newer line that is still being said.
           if (note != null && !_speaking) await _playNote(note);
         }),
@@ -1098,27 +1496,38 @@ class _HomeState extends State<_Home> {
       _notes = next;
       unawaited(next.write().catchError((_) {}));
     }
+    final groups = groupBy<Dose>(doses, _book.groupOf);
+    final single = doses.length == 1;
     _dialogOpen = true;
-    final (Dose, _Answer)? answer;
+    final _Answer? answer;
     try {
-      answer = await showDialog<(Dose, _Answer)>(
+      answer = await showDialog<_Answer>(
         context: context,
         barrierDismissible: !call,
         builder: (context) => AlertDialog(
           scrollable: true,
-          title: Text(
-            call
-                ? '부기의 복약 알림'
-                : doses.length == 1
-                ? '복약 기록 확인'
-                : '먹은 약을 선택해 주세요',
-          ),
+          title: Text(call ? '부기의 복약 알림' : '복약 기록 확인'),
           content: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             mainAxisSize: MainAxisSize.min,
             children: [
               if (_dosePhotos(doses).isEmpty)
-                Center(child: boogiPicture(BoogiArt.hello.asset, 110)),
+                Center(child: boogiPicture(BoogiArt.hello.asset, 110))
+              else
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (name, photo) in _dosePhotos(doses))
+                      MedicinePhoto(
+                        photo,
+                        name: name,
+                        height: single ? 170 : 100,
+                        width: single ? null : 120,
+                      ),
+                  ],
+                ),
               const SizedBox(height: 8),
               Text(
                 call
@@ -1155,33 +1564,59 @@ class _HomeState extends State<_Home> {
                   ),
                 ),
               ],
-              for (final dose in doses) ...[
-                const SizedBox(height: 12),
-                if (_photos[dose.medicineId] case final Uint8List photo) ...[
-                  MedicinePhoto(photo, name: dose.name, height: 170),
-                  const SizedBox(height: 8),
-                ],
-                Text(dose.name, style: type(22, w: FontWeight.w800)),
-                if (dose.note.isNotEmpty) Text(dose.note),
+              const SizedBox(height: 8),
+              if (single) ...[
+                Text(doses.single.name, style: type(22, w: FontWeight.w800)),
+                if (doses.single.note.isNotEmpty) Text(doses.single.note),
+              ] else ...[
+                Text('약 ${doses.length}개', style: type(22, w: FontWeight.w800)),
+                for (final (group, list) in groups)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      groupLine(group, [for (final dose in list) dose.name]),
+                      style: type(19, c: YaksonColor.body),
+                    ),
+                  ),
+              ],
+              const SizedBox(height: 12),
+              YaksonButton(
+                single ? '먹었어요' : '모두 먹었어요',
+                subtitle: '코인 ${BoogiState.dosePay}개',
+                minHeight: 64,
+                size: 20,
+                onPressed: () => Navigator.pop(context, _Answer.taken),
+              ),
+              const SizedBox(height: 8),
+              YaksonButton(
+                '사진 찍고 먹었어요',
+                subtitle: '약 사진으로 인증하면 코인 ${BoogiState.photoPay}개',
+                minHeight: 64,
+                size: 20,
+                background: YaksonColor.boogi,
+                foreground: YaksonColor.primary,
+                onPressed: () => Navigator.pop(context, _Answer.photo),
+              ),
+              if (!single) ...[
                 const SizedBox(height: 8),
                 YaksonButton(
-                  doses.length == 1 ? '먹었어요' : '${dose.name} 먹었어요',
-                  minHeight: 60,
-                  size: 20,
-                  onPressed: () =>
-                      Navigator.pop(context, (dose, _Answer.taken)),
-                ),
-                const SizedBox(height: 8),
-                YaksonButton(
-                  doses.length == 1 ? '기억이 안 나요' : '${dose.name} 기억이 안 나요',
+                  '일부만 먹었어요',
                   minHeight: 56,
                   size: 18,
-                  background: YaksonColor.warningSubtle,
-                  foreground: YaksonColor.warningText,
-                  onPressed: () =>
-                      Navigator.pop(context, (dose, _Answer.unsure)),
+                  background: YaksonColor.neutral,
+                  foreground: YaksonColor.primary,
+                  onPressed: () => Navigator.pop(context, _Answer.some),
                 ),
               ],
+              const SizedBox(height: 8),
+              YaksonButton(
+                '기억이 안 나요',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.warningSubtle,
+                foreground: YaksonColor.warningText,
+                onPressed: () => Navigator.pop(context, _Answer.unsure),
+              ),
             ],
           ),
           actions: [
@@ -1191,8 +1626,7 @@ class _HomeState extends State<_Home> {
               size: 18,
               background: YaksonColor.neutral,
               foreground: YaksonColor.primary,
-              onPressed: () =>
-                  Navigator.pop(context, (doses.first, _Answer.notYet)),
+              onPressed: () => Navigator.pop(context, _Answer.notYet),
             ),
           ],
         ),
@@ -1201,30 +1635,136 @@ class _HomeState extends State<_Home> {
       _dialogOpen = false;
     }
     if (!mounted || answer == null) return;
-    final (selected, choice) = answer;
-    await _apply(selected, choice);
+    switch (answer) {
+      case _Answer.some:
+        final picked = await _pickSome(doses);
+        if (picked == null || picked.isEmpty || !mounted) return;
+        await _apply(picked, _Answer.taken, via: via);
+      case _Answer.photo:
+        final Uint8List? photo;
+        try {
+          photo = await _pickProof();
+        } on Object {
+          if (mounted) _notice('사진을 열 수 없어요. 카메라 권한을 확인해 주세요.');
+          return;
+        }
+        if (!mounted) return;
+        if (photo == null) {
+          _notice('사진을 찍지 않았어요. 다시 눌러서 기록해 주세요.');
+          return;
+        }
+        await _apply(doses, _Answer.taken, via: via, proof: photo);
+      case _:
+        await _apply(doses, answer, via: via);
+    }
   }
 
-  /// Saves one answer about one dose and lets 부기 respond.
-  Future<void> _apply(Dose selected, _Answer choice) async {
+  /// Lets the person tick the medicines they took out of [doses].
+  Future<List<Dose>?> _pickSome(List<Dose> doses) {
+    final picked = <String>{};
+    return showDialog<List<Dose>>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          scrollable: true,
+          title: const Text('먹은 약을 골라 주세요'),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (group, list) in groupBy<Dose>(
+                doses,
+                _book.groupOf,
+              )) ...[
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(group.label, style: type(19, w: FontWeight.w800)),
+                ),
+                for (final dose in list)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: picked.contains(dose.key),
+                    onChanged: (on) => update(
+                      () => on == true
+                          ? picked.add(dose.key)
+                          : picked.remove(dose.key),
+                    ),
+                    title: Text(dose.name, style: type(19)),
+                  ),
+              ],
+            ],
+          ),
+          actions: [
+            _dialogCancel(context),
+            YaksonButton(
+              '고른 약 먹었어요',
+              minHeight: 56,
+              size: 18,
+              onPressed: picked.isEmpty
+                  ? null
+                  : () => Navigator.pop(context, [
+                      for (final dose in doses)
+                        if (picked.contains(dose.key)) dose,
+                    ]),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// A small photo of the medicine in hand, as proof for the coins.
+  Future<Uint8List?> _pickProof() async {
+    final pick = widget.pickImage;
+    if (pick != null) return pick(ImageSource.camera);
+    _awayForTask = true;
+    final file = await ImagePicker().pickImage(
+      source: ImageSource.camera,
+      maxWidth: 720,
+      maxHeight: 720,
+      imageQuality: 60,
+    );
+    return file?.readAsBytes();
+  }
+
+  /// Saves one answer about [doses] (all due at the same time) and lets
+  /// 부기 respond. A time of day pays coins once, more with a [proof] photo.
+  Future<void> _apply(
+    List<Dose> doses,
+    _Answer choice, {
+    String via = 'app',
+    Uint8List? proof,
+  }) async {
     final now = widget.now();
+    final words = _doseWords(doses);
     switch (choice) {
-      case _Answer.notYet:
+      case _Answer.notYet || _Answer.some || _Answer.photo:
         _say(
           BoogiLine(BoogiArt.hello.asset, '괜찮아요. 물과 함께 드시고 "약 먹었어요"를 눌러 주세요.'),
         );
       case _Answer.taken:
-        final book = _book.record(selected.key, now);
+        var book = _book;
+        for (final dose in doses) {
+          book = book.record(dose.key, now, via: via, proof: proof != null);
+        }
         if (identical(book, _book)) {
           _notice('이미 기록했거나 기록 가능 시간이 지났어요.');
           return;
         }
-        var boogi = _boogi.rewardDose(selected.key, now);
+        var boogi = _boogi.rewardDose(
+          slotKey(doses.first.due),
+          now,
+          photo: proof != null,
+        );
         final tally = book.tally(now, now);
         final allDone = tally.total > 0 && tally.taken == tally.total;
         if (allDone) boogi = boogi.claim(Mission.allDoses, now);
         final gained = boogi.coins - _boogi.coins;
-        final before = _boogi.level;
+        final up = _boogi.levelUp(
+          boogi,
+          lead: doses.length == 1 ? '${doses.single.name} 기록 완료, ' : '',
+        );
         final saved = await _write(
           () async {
             await _prefs.writeBook(book);
@@ -1236,30 +1776,41 @@ class _HomeState extends State<_Home> {
           },
         );
         if (!saved || !mounted) return;
+        if (proof != null) {
+          try {
+            await _proofs.write(doses.first.due, proof);
+            final photos = await _proofs.on(now);
+            if (mounted) setState(() => _proofPhotos = photos);
+          } on Object {
+            // The record and the coins are saved; the photo is a bonus.
+          }
+        }
+        if (!mounted) return;
         _say(
-          boogi.level > before
-              ? BoogiLine(
-                  BoogiArt.hero.asset,
-                  '두두등장! ${selected.name} 기록 완료, 부기가 레벨 ${boogi.level}이 됐어요!',
-                )
+          up != null
+              ? BoogiLine(BoogiArt.hero.asset, up)
               : BoogiLine(
                   allDone ? BoogiArt.love.asset : BoogiArt.cheer.asset,
-                  '${selected.name} 잘 드셨어요! '
+                  '${proof != null ? '사진 인증 고마워요! ' : ''}'
+                  '$words 잘 드셨어요! '
                   '${gained > 0 ? '코인 $gained개를 받았어요. ' : ''}'
                   '${allDone ? '오늘 약을 모두 드셨어요!' : ''}',
                 ),
         );
       case _Answer.unsure:
-        final book = _book.markUnsure(selected.key, now);
+        var book = _book;
+        for (final dose in doses) {
+          book = book.markUnsure(dose.key, now);
+        }
         if (identical(book, _book)) {
           _notice('이미 기록했거나 기록 가능 시간이 지났어요.');
           return;
         }
         if (!await _saveBook(book) || !mounted) return;
         unawaited(
-          _alertFamily(CareAlert.unsure, detail: clockText(selected.due)),
+          _alertFamily(CareAlert.unsure, detail: clockText(doses.first.due)),
         );
-        await _unsureAdvice(selected.name);
+        await _unsureAdvice(words);
     }
   }
 
@@ -1317,6 +1868,7 @@ class _HomeState extends State<_Home> {
     if (day.hasRecord) boogi = boogi.claim(Mission.health, now);
     if (day.walk >= 30) boogi = boogi.claim(Mission.walk, now);
     if (day.water >= 6) boogi = boogi.claim(Mission.water, now);
+    if (day.outing) boogi = boogi.claim(Mission.outing, now);
     final gained = boogi.coins - _boogi.coins;
     final saved = await _write(
       () async {
@@ -1391,7 +1943,9 @@ class _HomeState extends State<_Home> {
           WidgetsBinding.instance.addPostFrameCallback((_) => _showToday());
         },
       ),
-      Mission.attendance: (progress: null, action: '출석하기', onDo: _attend),
+      Mission.attendance: _boogi.claimedToday(Mission.attendance, now)
+          ? (progress: '앱을 열면 저절로 받아요', action: null, onDo: null)
+          : (progress: null, action: '출석하기', onDo: _attend),
       Mission.health: (
         progress: '물·걷기·혈압 중 하나만 적어도 돼요',
         action: '건강 기록하러 가기',
@@ -1405,6 +1959,24 @@ class _HomeState extends State<_Home> {
           (day) => '잘하셨어요! 오늘 ${day.walk}분 걸었어요.',
         ),
       ),
+      Mission.outing: !_outing.on
+          ? (
+              progress: '위치 확인을 켜면 다녀왔는지 부기가 알아서 봐요',
+              action: '위치 확인 켜기',
+              onDo: _turnOutingOn,
+            )
+          : (
+              progress: _outing.doneOn(now)
+                  ? '다녀오셨어요'
+                  : switch (_outing.endsAt(now)) {
+                      final DateTime end when end.isAfter(now) =>
+                        '처음 본 곳에서 200m 넘게 · ${clockText(end)}까지',
+                      final DateTime _ => '오늘 확인 시간이 지났어요. 내일 또 해요',
+                      null => '앱을 열면 지금 계신 곳을 기억해요',
+                    },
+              action: _outing.doneOn(now) ? null : '지금 확인하기',
+              onDo: _outing.doneOn(now) ? null : () => _checkOuting(ask: true),
+            ),
       Mission.water: (
         progress: '오늘 ${day.water}/6컵',
         action: '물 한 컵 마셨어요',
@@ -1620,15 +2192,15 @@ class _HomeState extends State<_Home> {
         );
       case VoiceCommand.taken:
         if (group.length == 1) {
-          await _apply(group.single, _Answer.taken);
+          await _apply(group, _Answer.taken, via: 'voice');
         } else {
-          await _record(group);
+          await _record(group, via: 'voice');
         }
       case VoiceCommand.unsure:
         if (group.length == 1) {
-          await _apply(group.single, _Answer.unsure);
+          await _apply(group, _Answer.unsure, via: 'voice');
         } else {
-          await _record(group);
+          await _record(group, via: 'voice');
         }
       case VoiceCommand.notYet:
         _say(
@@ -1749,7 +2321,7 @@ class _HomeState extends State<_Home> {
       if (doses.isEmpty) '오늘 약: 없음',
       for (final dose in doses)
         '오늘 약: ${clockText(dose.due)} ${dose.name} (${status[dose.status(now)]})',
-      '부기 레벨: ${_boogi.level}, 코인: ${_boogi.coins}',
+      '부기 레벨: ${_boogi.level} (${_boogi.title}), 코인: ${_boogi.coins}',
       if (_weather case final Weather weather) '오늘 날씨: ${weather.report}',
       if (_book.upcomingVisits(now).firstOrNull case final Visit visit)
         '다음 병원: ${visit.when(now)} ${visit.place}',
@@ -1959,12 +2531,18 @@ class _HomeState extends State<_Home> {
     final before = checkInteractions(_book.medicines).length;
     var book = _book;
     for (final item in chosen) {
-      book = book.saveMedicine((
-        name: item.name,
-        note: item.note,
-        times: [for (final minute in item.minutes) (id: null, minute: minute)],
-        refill: item.days == null ? null : calendarDay(now, item.days!),
-      ), now);
+      book = book.saveMedicine(
+        (
+          name: item.name,
+          note: item.note,
+          times: [
+            for (final minute in item.minutes) (id: null, minute: minute),
+          ],
+          refill: item.days == null ? null : calendarDay(now, item.days!),
+        ),
+        now,
+        group: item.group,
+      );
     }
     if (!await _saveBook(book) || !mounted) return;
     _say(
@@ -2779,6 +3357,14 @@ class _HomeState extends State<_Home> {
                 await _saveBoogi(_boogi.copyWith(call: on));
                 if (context.mounted) refresh(() {});
               },
+              onOuting: (on) async {
+                if (on) {
+                  await _turnOutingOn();
+                } else {
+                  await _turnOutingOff();
+                }
+                if (context.mounted) refresh(() {});
+              },
               onWake: (on) async {
                 await _saveBoogi(_boogi.copyWith(wake: on));
                 if (context.mounted) refresh(() {});
@@ -2822,6 +3408,26 @@ class _HomeState extends State<_Home> {
                 }
                 if (context.mounted) refresh(() {});
               },
+              onLabJoin: () async {
+                await _joinLab();
+                if (context.mounted) refresh(() {});
+              },
+              onLabProfile: () async {
+                await _editLabProfile();
+                if (context.mounted) refresh(() {});
+              },
+              onLabSurvey: (end) async {
+                await _labSurvey(end: end);
+                if (context.mounted) refresh(() {});
+              },
+              onLabSend: () async {
+                await _syncLab(report: true);
+                if (context.mounted) refresh(() {});
+              },
+              onLabLeave: () async {
+                await _leaveLab();
+                if (context.mounted) refresh(() {});
+              },
             ),
           ),
         ),
@@ -2834,6 +3440,7 @@ class _HomeState extends State<_Home> {
     required VoidCallback onName,
     required ValueChanged<bool> onVoice,
     required ValueChanged<bool> onCall,
+    required ValueChanged<bool> onOuting,
     required ValueChanged<bool> onWake,
     required ValueChanged<bool> onEar,
     required ValueChanged<bool> onWeather,
@@ -2843,6 +3450,11 @@ class _HomeState extends State<_Home> {
     required VoidCallback onStopAi,
     required VoidCallback onNickname,
     required ValueChanged<bool> onRanking,
+    required VoidCallback onLabJoin,
+    required VoidCallback onLabProfile,
+    required ValueChanged<bool> onLabSurvey,
+    required VoidCallback onLabSend,
+    required VoidCallback onLabLeave,
   }) => ListView(
     padding: const EdgeInsets.all(12),
     children: [
@@ -3028,7 +3640,10 @@ class _HomeState extends State<_Home> {
               minTileHeight: 64,
               title: Text('부기 전화로 알림', style: type(20, w: FontWeight.w800)),
               subtitle: Text(
-                '약 먹을 시간에 앱이 꺼져 있어도 부기가 전화처럼 울려요.',
+                _boogi.call
+                    ? '약 먹을 시간에 앱이 꺼져 있어도 부기가 전화처럼 울려요. '
+                          '전화가 번거로우면 끄세요. 조용한 알림으로 바뀌어요.'
+                    : '지금은 조용한 알림으로 알려 드려요. 켜면 부기가 전화처럼 울려요.',
                 style: type(17, c: YaksonColor.secondary),
               ),
               value: _boogi.call,
@@ -3053,6 +3668,22 @@ class _HomeState extends State<_Home> {
               ),
             ),
           ],
+        ),
+      ),
+      const SizedBox(height: 12),
+      CardSurface(
+        padding: const EdgeInsets.fromLTRB(24, 12, 12, 12),
+        child: SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          minTileHeight: 64,
+          title: Text('바깥 나들이 퀘스트', style: type(20, w: FontWeight.w800)),
+          subtitle: Text(
+            '앱을 열 때 휴대폰 위치를 잠깐 봐서, 10시간 안에 200m 넘게 '
+            '다녀오시면 코인을 드려요. 위치는 이 휴대폰에만 오늘 하루 둬요.',
+            style: type(17, c: YaksonColor.secondary),
+          ),
+          value: _outing.on,
+          onChanged: onOuting,
         ),
       ),
       const SizedBox(height: 12),
@@ -3112,6 +3743,14 @@ class _HomeState extends State<_Home> {
         ),
       ),
       const SizedBox(height: 12),
+      _labCard(
+        onJoin: onLabJoin,
+        onProfile: onLabProfile,
+        onSurvey: onLabSurvey,
+        onSend: onLabSend,
+        onLeave: onLabLeave,
+      ),
+      const SizedBox(height: 12),
       CardSurface(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3160,6 +3799,117 @@ class _HomeState extends State<_Home> {
       ),
     ],
   );
+
+  /// Taking part in the research: how far along, when records last went,
+  /// and what is still to answer.
+  Widget _labCard({
+    required VoidCallback onJoin,
+    required VoidCallback onProfile,
+    required ValueChanged<bool> onSurvey,
+    required VoidCallback onSend,
+    required VoidCallback onLeave,
+  }) {
+    final lab = _lab;
+    final now = widget.now();
+    final sent = lab.sentAt;
+    final day = lab.dayOf(now);
+    return CardSurface(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('리빙랩 연구 참여', style: type(22, w: FontWeight.w800)),
+          const SizedBox(height: 6),
+          if (!lab.taking) ...[
+            Text(
+              '부기와 함께 약을 잘 챙겨 드시는지 알아보는 연구예요. '
+              '동의하면 약 먹은 기록이 연구 서버로 저절로 가요. 이름은 가지 않아요.',
+              style: type(18, c: YaksonColor.secondary, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            YaksonButton('연구 참여하기', minHeight: 56, size: 18, onPressed: onJoin),
+          ] else ...[
+            Text(
+              '참여 중 · $day일째',
+              style: type(20, w: FontWeight.w800, c: YaksonColor.brandStrong),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              '참여 코드 ${_settings.participant}',
+              style: type(18, w: FontWeight.w700),
+            ),
+            Text(
+              sent == null
+                  ? '아직 보내지 못했어요. 인터넷이 되면 저절로 보내요.'
+                  : '마지막으로 보낸 때: ${sent.month}월 ${sent.day}일 ${clockText(sent)}',
+              style: type(17, c: YaksonColor.secondary),
+            ),
+            if (!lab.described || lab.pre == null) ...[
+              const SizedBox(height: 8),
+              Text(
+                !lab.described ? '참여 정보를 입력해 주세요.' : '시작 설문을 해 주세요.',
+                style: type(18, w: FontWeight.w700, c: YaksonColor.dangerText),
+              ),
+            ] else if (lab.endDue(now)) ...[
+              const SizedBox(height: 8),
+              Text(
+                '4주가 지났어요. 끝 설문을 해 주세요.',
+                style: type(18, w: FontWeight.w700, c: YaksonColor.dangerText),
+              ),
+            ],
+            const SizedBox(height: 12),
+            YaksonButton(
+              lab.described ? '참여 정보 고치기' : '참여 정보 입력',
+              minHeight: 56,
+              size: 18,
+              background: YaksonColor.boogiSubtle,
+              foreground: YaksonColor.boogiText,
+              onPressed: onProfile,
+            ),
+            const SizedBox(height: 8),
+            if (lab.pre == null)
+              YaksonButton(
+                '시작 설문 하기',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.boogiSubtle,
+                foreground: YaksonColor.boogiText,
+                onPressed: () => onSurvey(false),
+              )
+            else
+              YaksonButton(
+                lab.post == null ? '끝 설문 하기' : '끝 설문 고치기',
+                subtitle: lab.post == null && !lab.endDue(now)
+                    ? '참여 4주가 지나면 해 주세요'
+                    : null,
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.boogiSubtle,
+                foreground: YaksonColor.boogiText,
+                onPressed: () => onSurvey(true),
+              ),
+            const SizedBox(height: 8),
+            YaksonButton(
+              '지금 보내기',
+              minHeight: 56,
+              size: 18,
+              background: YaksonColor.surface,
+              foreground: YaksonColor.primary,
+              onPressed: onSend,
+            ),
+            const SizedBox(height: 8),
+            YaksonButton(
+              '연구 참여 그만하기',
+              minHeight: 56,
+              size: 18,
+              background: YaksonColor.surface,
+              foreground: YaksonColor.dangerText,
+              onPressed: onLeave,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 
   Widget _loadPage() {
     final section = _damaged;
@@ -3334,7 +4084,11 @@ class _HomeState extends State<_Home> {
         .where((dose) => dose.status(now) == DoseStatus.scheduled)
         .toList();
     final guardian = _guardian;
-    final homeLine = _homeLine(now, today, upcoming);
+    final homeLine = switch ((_homeLine(now, today, upcoming), _greeting)) {
+      (final line, final String hello) when _recentEvent(now) == null =>
+        BoogiLine(line.art, '$hello ${line.text}'),
+      (final line, _) => line,
+    };
     final roomLine = _roomLine(now);
 
     final stage = !_family && _tab == 0;
@@ -3406,6 +4160,7 @@ class _HomeState extends State<_Home> {
                       notes: _notes.notes.length,
                       onCare: _openCare,
                       onNotes: _openNotes,
+                      proofs: _proofPhotos,
                     )
                   : switch (_tab) {
                       0 => _home(now, today, upcoming, homeLine, guardian),

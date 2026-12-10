@@ -9,6 +9,15 @@ stableHash), so the app can play them without a key or the internet.
 
     GEMINI_KEY=... python3 tools/voice_pack.py
 
+Recordings made elsewhere (for example in ElevenLabs) can replace them:
+name each file by its number in tools/voice_script.csv (001.mp3, 098.wav
+…) and run
+
+    python3 tools/voice_pack.py --import ~/Downloads/boogi-voice
+
+Each file becomes the line's AAC file, trimmed the same way. Numbers whose
+line changes at run time ({…} in the script) are skipped.
+
 The key is read from the environment only and never written anywhere.
 Needs ffmpeg. Lines already recorded are kept, so it can be run again when
 Gemini's free allowance runs out; tools/voice_lines.json lists every
@@ -190,9 +199,48 @@ def record(key, lines):
     os.remove(work)
 
 
+NUMBERS = os.path.join(ROOT, 'tools', 'voice_numbers.json')
+
+
+def numbered_lines():
+    """Fixed lines by their number in tools/voice_script.csv."""
+    if not os.path.exists(NUMBERS):
+        return {}
+    numbers = json.load(open(NUMBERS, encoding='utf-8'))
+    return {number: text for text, number in numbers.items() if '{' not in text}
+
+
+def import_files(folder):
+    """Turns 001.mp3 … into the voice pack, by number."""
+    by_number = numbered_lines()
+    done = 0
+    for name in sorted(os.listdir(folder)):
+        stem, ext = os.path.splitext(name)
+        if ext.lower() not in ('.mp3', '.wav', '.m4a', '.ogg', '.flac'):
+            continue
+        number = re.sub(r'\D', '', stem).zfill(3)[-3:]
+        text = by_number.get(number)
+        if text is None:
+            print('skipped (no fixed line numbered', number + '):', name)
+            continue
+        source = os.path.join(folder, name)
+        save(source, 0, duration(source), os.path.join(OUT, fnv(text) + '.m4a'))
+        print('imported', number, text)
+        done += 1
+    print(done, 'files imported')
+
+
 def main():
-    key = os.environ.get('GEMINI_KEY', '').strip()
+    if len(sys.argv) == 3 and sys.argv[1] == '--import':
+        os.makedirs(OUT, exist_ok=True)
+        import_files(os.path.expanduser(sys.argv[2]))
+        key = ''
+    else:
+        key = os.environ.get('GEMINI_KEY', '').strip()
+    # Lines from the code, and fixed numbered lines that were imported.
     lines = fixed_lines()
+    lines += [t for t in numbered_lines().values()
+              if t not in lines and os.path.exists(os.path.join(OUT, fnv(t) + '.m4a'))]
     os.makedirs(OUT, exist_ok=True)
     todo = [t for t in lines
             if not os.path.exists(os.path.join(OUT, fnv(t) + '.m4a'))]

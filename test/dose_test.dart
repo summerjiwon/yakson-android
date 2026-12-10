@@ -31,14 +31,16 @@ void main() {
         .saveMedicine(draft('A', minute), start)
         .saveMedicine(draft('B', minute), start);
     final doses = book.onDay(due);
-    final updated = book.record(doses.first.key, due);
+    final updated = book.record(doses.first.key, due, via: 'call');
     expect(updated.onDay(due).map((dose) => dose.status(due)), [
       DoseStatus.taken,
       DoseStatus.scheduled,
     ]);
     expect(updated.record(doses.first.key, due), same(updated));
-    expect(updated.history.values.single.toJson()['method'], 'manual');
-    expect(DoseBook.fromJson(updated.toJson()).onDay(due).first.takenAt, due);
+    expect(updated.history.values.single.toJson()['via'], 'call');
+    final read = DoseBook.fromJson(updated.toJson()).onDay(due).first;
+    expect(read.takenAt, due);
+    expect(read.via, 'call');
   });
 
   test('editing a completed schedule preserves today and changes tomorrow', () {

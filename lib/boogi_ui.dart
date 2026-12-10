@@ -388,6 +388,27 @@ class BoogiRoom extends StatelessWidget {
                 style: type(24, w: FontWeight.w800),
                 textAlign: TextAlign.center,
               ),
+              const SizedBox(height: 6),
+              Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: YaksonColor.boogiSubtle,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text(
+                    state.title,
+                    style: type(
+                      19,
+                      w: FontWeight.w800,
+                      c: YaksonColor.boogiText,
+                    ),
+                  ),
+                ),
+              ),
               const SizedBox(height: 8),
               Semantics(
                 label: '다음 레벨까지 ${100 - state.levelXp}점',
@@ -407,6 +428,14 @@ class BoogiRoom extends StatelessWidget {
                 style: type(17, c: YaksonColor.secondary),
                 textAlign: TextAlign.center,
               ),
+              if (state.nextTitle case final next?) ...[
+                const SizedBox(height: 4),
+                Text(
+                  '레벨 ${next.level}이 되면 「${next.title}」',
+                  style: type(17, c: YaksonColor.secondary),
+                  textAlign: TextAlign.center,
+                ),
+              ],
             ],
           ),
         ),
@@ -563,6 +592,66 @@ class _ActionGrid extends StatelessWidget {
 
 /// Today's progress on a mission and the button that does the next bit.
 typedef MissionStep = ({String? progress, String? action, VoidCallback? onDo});
+
+/// Today's quests on the home screen, each one done right there: coins come
+/// the moment a quest is done, with no button to look for elsewhere.
+class QuestCard extends StatelessWidget {
+  const QuestCard({
+    super.key,
+    required this.state,
+    required this.now,
+    required this.steps,
+  });
+
+  static const missions = [
+    Mission.water,
+    Mission.walk,
+    Mission.outing,
+    Mission.allDoses,
+    Mission.attendance,
+  ];
+
+  final BoogiState state;
+  final DateTime now;
+  final Map<Mission, MissionStep> steps;
+
+  @override
+  Widget build(BuildContext context) {
+    final today = state.on(now);
+    final done = missions.where(today.claimed.contains).length;
+    return CardSurface(
+      color: YaksonColor.boogiSubtle,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 4,
+            children: [
+              Text('오늘의 퀘스트', style: type(22, w: FontWeight.w800)),
+              Text(
+                '${missions.length}개 중 $done개 완료',
+                style: type(18, w: FontWeight.w800, c: YaksonColor.boogiText),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text('하면 바로 코인을 받아요.', style: type(17, c: YaksonColor.secondary)),
+          for (final mission in missions) ...[
+            const Divider(height: 24),
+            _MissionRow(
+              mission: mission,
+              done: today.claimed.contains(mission),
+              step: steps[mission],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
 
 class _MissionRow extends StatelessWidget {
   const _MissionRow({required this.mission, required this.done, this.step});

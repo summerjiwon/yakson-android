@@ -58,6 +58,25 @@ void main() {
     expect(bought.wear(outfitById('suit')).outfit, 'hanbok');
   });
 
+  test('titles grow with the level and a new one is announced', () {
+    const start = BoogiState(xp: 380);
+    expect(start.level, 4);
+    expect(start.title, '새내기 부기');
+    expect(start.nextTitle, (title: '단골 부기', level: 5));
+    const next = BoogiState(xp: 400);
+    expect(next.title, '단골 부기');
+    expect(start.levelUp(next), '두두등장! 부기가 레벨 5가 됐어요! 이제 「단골 부기」예요!');
+    expect(
+      next.levelUp(const BoogiState(xp: 500), lead: '혈압약 기록 완료, '),
+      '두두등장! 혈압약 기록 완료, 부기가 레벨 6이 됐어요!',
+    );
+    expect(next.levelUp(const BoogiState(xp: 450)), isNull);
+    expect(BoogiState.titleAt(10), '든든 부기');
+    expect(BoogiState.titleAt(20), '으뜸 부기');
+    expect(BoogiState.titleAt(99), '부산 명예 부기');
+    expect(const BoogiState(xp: 2900).nextTitle, isNull);
+  });
+
   test('level grows every 100 points and state survives a round trip', () {
     final state = const BoogiState(
       coins: 42,

@@ -268,6 +268,7 @@ Map<String, Object?> buildReport({
     ],
     'boogi': {
       'level': boogi.level,
+      'title': boogi.title,
       'coins': boogi.coins,
       'points': boogi.points,
       'weekPoints': boogi.weekPoints(now),

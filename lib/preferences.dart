@@ -5,6 +5,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'boogi.dart';
 import 'dose.dart';
 import 'health.dart';
+import 'lab.dart';
+import 'outing.dart';
 import 'report.dart';
 
 String? normalizedPhone(String input) {
@@ -37,7 +39,9 @@ enum DataSection {
   name('yakson.demo.display_name', '내 이름·호칭'),
   boogi('yakson.boogi.v1', '부기 키우기와 코인'),
   health('yakson.health.v1', '건강 기록'),
-  settings('yakson.settings.v1', 'AI 키와 리빙랩 코드');
+  settings('yakson.settings.v1', 'AI 키와 리빙랩 코드'),
+  lab('yakson.lab.v1', '리빙랩 연구 참여'),
+  outing('yakson.outing.v1', '바깥 나들이 확인(오늘 위치)');
 
   const DataSection(this.key, this.label);
 
@@ -62,6 +66,8 @@ class YaksonPreferences {
       BoogiState boogi,
       HealthLog health,
       AppSettings settings,
+      LabProfile lab,
+      OutingCheck outing,
     })
   >
   read() async {
@@ -99,6 +105,18 @@ class YaksonPreferences {
         DataSection.settings,
         const AppSettings(),
         (raw) => AppSettings.fromJson(jsonDecode(raw) as Map<String, dynamic>),
+      ),
+      lab: _read(
+        values,
+        DataSection.lab,
+        const LabProfile(),
+        (raw) => LabProfile.fromJson(jsonDecode(raw) as Map<String, dynamic>),
+      ),
+      outing: _read(
+        values,
+        DataSection.outing,
+        const OutingCheck(),
+        (raw) => OutingCheck.fromJson(jsonDecode(raw) as Map<String, dynamic>),
       ),
     );
   }
@@ -141,6 +159,12 @@ class YaksonPreferences {
 
   Future<void> writeSettings(AppSettings settings) =>
       _prefs.setString(DataSection.settings.key, jsonEncode(settings.toJson()));
+
+  Future<void> writeLab(LabProfile lab) =>
+      _prefs.setString(DataSection.lab.key, jsonEncode(lab.toJson()));
+
+  Future<void> writeOuting(OutingCheck outing) =>
+      _prefs.setString(DataSection.outing.key, jsonEncode(outing.toJson()));
 
   Future<void> reset(DataSection section) => _prefs.remove(section.key);
 }

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'medicine_group.dart';
 
 /// One line of a conversation with 부기.
 typedef ChatTurn = ({bool fromUser, String text});
@@ -12,6 +13,7 @@ typedef ReadMedicine = ({
   String note,
   List<int> minutes,
   int? days,
+  MedicineGroup? group,
 });
 
 class AiException implements Exception {
@@ -46,7 +48,31 @@ const _chatSystem = '''
 아래 "오늘 정보"는 앱이 넣어 준 참고 정보입니다. 대화에 필요할 때만 씁니다.
 ''';
 
-const _prescriptionPrompt = '''
+/// The groups in words Gemini can follow, one per line.
+final _groupGuide = [
+  for (final (group, about) in const [
+    (MedicineGroup.diabetes, '당뇨약 (메트포르민, DPP-4, SGLT-2, 설폰요소제, 인슐린)'),
+    (MedicineGroup.pressure, '혈압약 (ARB, ACE, 칼슘채널차단제, 베타차단제, 이뇨제)'),
+    (MedicineGroup.lipid, '고지혈증약 (스타틴, 에제티미브, 페노피브레이트, 처방 오메가3)'),
+    (MedicineGroup.heart, '심장·혈전약 (저용량 아스피린, 클로피도그렐, 항응고제, 협심증약)'),
+    (MedicineGroup.brain, '치매·뇌혈관·파킨슨약'),
+    (MedicineGroup.mind, '수면·불안·우울약'),
+    (MedicineGroup.thyroid, '갑상선약'),
+    (MedicineGroup.bone, '골다공증·뼈 건강약'),
+    (MedicineGroup.urine, '전립선·과민성 방광약'),
+    (MedicineGroup.stomach, '위장약 (제산제, 위산 억제제, 소화제, 변비·설사약)'),
+    (MedicineGroup.cold, '감기·기침·가래약'),
+    (MedicineGroup.allergy, '염증·알레르기약 (스테로이드, 항히스타민제)'),
+    (MedicineGroup.antibiotic, '항생제'),
+    (MedicineGroup.pain, '통증·관절·근육약 (해열진통제, 소염진통제, 근이완제)'),
+    (MedicineGroup.supplement, '영양제·비타민'),
+    (MedicineGroup.other, '위 어디에도 없거나 모르는 약'),
+  ])
+    '  - ${group.name}: $about',
+].join('\n');
+
+final _prescriptionPrompt =
+    '''
 이 사진은 한국의 처방전, 약 봉투 또는 복약 안내문입니다.
 사진에서 먹는 약을 모두 찾아 주세요.
 
@@ -54,12 +80,14 @@ const _prescriptionPrompt = '''
 - note: 복용 방법을 짧게 씁니다. (예: "식후 30분 1정")
 - times: 하루 복용 시각을 24시간 "HH:MM" 숫자로만 씁니다. "아침" 같은 낱말은 쓰지 않습니다. 시각이 없으면 아침 "08:00", 점심 "12:30", 저녁 "18:30", 자기 전 "21:30"으로 바꿔 씁니다. "1일 3회"처럼 횟수만 있으면 "08:00", "12:30", "18:30"이고, 2회면 "08:00", "18:30", 1회인데 시간대가 없으면 "08:00"입니다.
 - days: 처방 일수(총 투약일수)가 보이면 숫자로, 없으면 null입니다.
+- group: 약효 분류(약학정보원·식약처 분류) 기준으로 이 약이 무슨 약인지 아래 영어 낱말 하나로 씁니다.
+$_groupGuide
 
 사진에 없는 약을 지어내지 마세요. 읽을 수 없으면 medicines를 빈 배열로 둡니다.
 ''';
 
 /// Gemini's response schema (an OpenAPI subset).
-const _prescriptionSchema = {
+final _prescriptionSchema = {
   'type': 'OBJECT',
   'properties': {
     'medicines': {
@@ -74,9 +102,13 @@ const _prescriptionSchema = {
             'items': {'type': 'STRING'},
           },
           'days': {'type': 'INTEGER', 'nullable': true},
+          'group': {
+            'type': 'STRING',
+            'enum': [for (final group in MedicineGroup.values) group.name],
+          },
         },
         'required': ['name', 'note', 'times'],
-        'propertyOrdering': ['name', 'note', 'times', 'days'],
+        'propertyOrdering': ['name', 'note', 'times', 'days', 'group'],
       },
     },
   },
@@ -316,6 +348,54 @@ class BoogiAi {
     return parsePrescription(text);
   }
 
+  /// Sorts medicines the name table does not know into groups, like a
+  /// pharmacist reading a drug reference. Medicines it cannot tell are left
+  /// out of the answer.
+  Future<Map<String, MedicineGroup>> classify(List<String> names) async {
+    if (names.isEmpty) return const {};
+    final text = await _send({
+      'contents': [
+        {
+          'role': 'user',
+          ..._text(
+            '다음은 한국에서 처방받은 약 이름이에요. 약효 분류(약학정보원·식약처 분류) '
+            '기준으로 각 약이 무슨 약인지 아래 영어 낱말 하나로 알려 주세요. '
+            '이름을 바꾸지 말고 그대로 써 주세요.\n$_groupGuide\n\n'
+            '약 이름:\n${names.join('\n')}',
+          ),
+        },
+      ],
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        'responseSchema': {
+          'type': 'OBJECT',
+          'properties': {
+            'medicines': {
+              'type': 'ARRAY',
+              'items': {
+                'type': 'OBJECT',
+                'properties': {
+                  'name': {'type': 'STRING'},
+                  'group': {
+                    'type': 'STRING',
+                    'enum': [
+                      for (final group in MedicineGroup.values) group.name,
+                    ],
+                  },
+                },
+                'required': ['name', 'group'],
+              },
+            },
+          },
+          'required': ['medicines'],
+        },
+        'temperature': 0,
+        'maxOutputTokens': 1024,
+      },
+    });
+    return parseGroups(text, names);
+  }
+
   /// Plain-language notes on medicines taken together.
   Future<String> reviewMedicines(List<String> names) async {
     final text = await _send({
@@ -385,12 +465,47 @@ List<ReadMedicine> parsePrescription(String text) {
           note: note.trim(),
           minutes: minutes.isEmpty ? [8 * 60] : minutes,
           days: days is int && days > 0 && days <= 365 ? days : null,
+          group: _group(row['group'], name),
         ));
       }
     }
     return read;
   }
   throw const AiException('처방전을 읽지 못했어요. 밝은 곳에서 다시 찍어 주세요.');
+}
+
+/// The group Gemini named. "other" from Gemini still lets the name table
+/// try, since it knows some local product names Gemini may not.
+MedicineGroup? _group(Object? value, String name) =>
+    switch (MedicineGroup.byName(value is String ? value : null)) {
+      null || MedicineGroup.other =>
+        guessGroup(name) ??
+            MedicineGroup.byName(value is String ? value : null),
+      final group => group,
+    };
+
+/// Turns Gemini's answer to [BoogiAi.classify] into groups by name.
+Map<String, MedicineGroup> parseGroups(String text, List<String> names) {
+  final Object? json;
+  try {
+    json = jsonDecode(text);
+  } on FormatException {
+    return const {};
+  }
+  final found = <String, MedicineGroup>{};
+  if (json case {'medicines': final List<dynamic> rows}) {
+    for (final row in rows) {
+      if (row case {
+        'name': final String name,
+        'group': final String group,
+      } when names.contains(name.trim())) {
+        if (MedicineGroup.byName(group) case final MedicineGroup known) {
+          found[name.trim()] = known;
+        }
+      }
+    }
+  }
+  return found;
 }
 
 /// A time of day in minutes, from "08:00", "오후 7시 30분" or a word such

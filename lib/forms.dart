@@ -5,6 +5,7 @@ import 'package:image_picker/image_picker.dart';
 
 import 'dose.dart';
 import 'family_ui.dart';
+import 'medicine_group.dart';
 import 'preferences.dart';
 import 'tokens.dart';
 
@@ -61,7 +62,14 @@ class MedicineForm extends StatefulWidget {
 
   final Medicine? medicine;
   final DateTime Function() now;
-  final Future<bool> Function(MedicineDraft draft, PhotoEdit? photo) onSave;
+
+  /// Saves the medicine; the group is null unless the person chose one.
+  final Future<bool> Function(
+    MedicineDraft draft,
+    PhotoEdit? photo,
+    MedicineGroup? group,
+  )
+  onSave;
 
   /// The saved photo of this medicine, if there is one.
   final Uint8List? photo;
@@ -82,6 +90,7 @@ class _MedicineFormState extends State<MedicineForm> {
       (id: schedule.id, minute: schedule.minute),
   ];
   late DateTime? _refill = widget.medicine?.refill;
+  late MedicineGroup? _group = widget.medicine?.group;
   late Uint8List? _photo = widget.photo;
   bool _photoChanged = false;
   String? _photoError;
@@ -106,6 +115,48 @@ class _MedicineFormState extends State<MedicineForm> {
       _photoChanged = true;
       _photoError = null;
     });
+  }
+
+  /// The group shown: the person's choice, or a guess from the name.
+  MedicineGroup get _shownGroup =>
+      _group ?? guessGroup(_name.text) ?? MedicineGroup.other;
+
+  Future<void> _pickGroup() async {
+    final picked = await showModalBottomSheet<MedicineGroup>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          children: [
+            Text('어떤 약이에요?', style: type(22, w: FontWeight.w800)),
+            const SizedBox(height: 4),
+            Text(
+              '약 봉투나 약사님 설명을 보고 골라 주세요. 같은 종류끼리 묶어서 보여 드려요.',
+              style: type(17, c: YaksonColor.secondary),
+            ),
+            const SizedBox(height: 8),
+            for (final group in MedicineGroup.values)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: YaksonButton(
+                  group.label,
+                  minHeight: 54,
+                  size: 19,
+                  background: group == _shownGroup
+                      ? YaksonColor.brandSubtle
+                      : YaksonColor.neutral,
+                  foreground: YaksonColor.primary,
+                  onPressed: () => Navigator.pop(context, group),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (picked != null && mounted) setState(() => _group = picked);
   }
 
   Future<void> _pickRefill() async {
@@ -155,12 +206,16 @@ class _MedicineFormState extends State<MedicineForm> {
     );
     if (!fieldsValid || _timeError != null) return;
     setState(() => _saving = true);
-    final saved = await widget.onSave((
-      name: _name.text.trim(),
-      note: _note.text.trim(),
-      times: List.of(_times),
-      refill: _refill,
-    ), _photoChanged ? (bytes: _photo) : null);
+    final saved = await widget.onSave(
+      (
+        name: _name.text.trim(),
+        note: _note.text.trim(),
+        times: List.of(_times),
+        refill: _refill,
+      ),
+      _photoChanged ? (bytes: _photo) : null,
+      _group,
+    );
     if (!mounted) return;
     if (saved) {
       Navigator.pop(context);
@@ -192,10 +247,34 @@ class _MedicineFormState extends State<MedicineForm> {
               labelText: '약 이름',
               hintText: '약 봉투에 적힌 이름',
             ),
+            onChanged: (_) {
+              if (_group == null) setState(() {});
+            },
             validator: (value) =>
                 (value ?? '').trim().isEmpty ? '약 이름을 적어 주세요.' : null,
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 4),
+          Text('약 종류', style: type(22, w: FontWeight.w800)),
+          const SizedBox(height: 4),
+          Text(
+            _group != null
+                ? _shownGroup.label
+                : _name.text.trim().isEmpty
+                ? '약 이름을 적으면 부기가 종류를 찾아요.'
+                : guessGroup(_name.text) == null
+                ? '그 밖의 약 (종류를 고르면 같은 약끼리 묶어요)'
+                : '${_shownGroup.label} (이름으로 찾았어요)',
+            style: type(19, c: YaksonColor.body),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(56, 56)),
+              onPressed: _saving ? null : _pickGroup,
+              child: const Text('종류 고르기'),
+            ),
+          ),
+          const SizedBox(height: 10),
           Text('복용 시간', style: type(22, w: FontWeight.w800)),
           const SizedBox(height: 4),
           Text('매일 같은 시간에 표시돼요.', style: type(18, c: YaksonColor.secondary)),

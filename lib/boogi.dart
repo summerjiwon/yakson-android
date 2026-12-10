@@ -71,7 +71,8 @@ enum Mission {
   attendance('부기와 출석 체크', 10),
   health('건강 기록 남기기', 5),
   walk('30분 걷기', 10),
-  water('물 6컵 마시기', 5);
+  water('물 6컵 마시기', 5),
+  outing('바깥 나들이 다녀오기', 10);
 
   const Mission(this.label, this.coins);
 
@@ -106,7 +107,11 @@ class BoogiState {
     this.earned = const {},
   });
 
+  /// Coins for saying the medicine was taken, once per time of day.
   static const dosePay = 10;
+
+  /// Coins when a photo of the medicine shows it.
+  static const photoPay = 20;
   static const doseXp = 20;
   static const affectionLimit = 5;
   static const mealLimit = 3;
@@ -177,6 +182,40 @@ class BoogiState {
   int get level => 1 + xp ~/ 100;
   int get levelXp => xp % 100;
 
+  /// 부기's title, which grows with the level: something to be proud of and
+  /// to show the family. A person who takes every dose moves up one title
+  /// about every week.
+  String get title => titleAt(level);
+
+  /// The next title and the level it comes at, or null at the top.
+  ({String title, int level})? get nextTitle {
+    for (final (from, name) in titles) {
+      if (from > level) return (title: name, level: from);
+    }
+    return null;
+  }
+
+  static const titles = [
+    (1, '새내기 부기'),
+    (5, '단골 부기'),
+    (10, '든든 부기'),
+    (20, '으뜸 부기'),
+    (30, '부산 명예 부기'),
+  ];
+
+  static String titleAt(int level) =>
+      titles.lastWhere((entry) => entry.$1 <= level).$2;
+
+  /// What 부기 says when [next] is a level above this state, or null.
+  /// A new title is announced along with the level.
+  String? levelUp(BoogiState next, {String lead = ''}) {
+    if (next.level <= level) return null;
+    final title = next.title != this.title ? ' 이제 「${next.title}」예요!' : '';
+    // 레벨 2가, 레벨 3이: the particle follows how the number is read.
+    final particle = const {2, 4, 5, 9}.contains(next.level % 10) ? '가' : '이';
+    return '두두등장! $lead부기가 레벨 ${next.level}$particle 됐어요!$title';
+  }
+
   BoogiState copyWith({
     int? coins,
     int? xp,
@@ -234,15 +273,16 @@ class BoogiState {
         .copyWith(xp: state.xp + 5, claimed: {...state.claimed, mission});
   }
 
-  /// Pays a dose recorded inside its window. Returns `this` when it already paid.
-  BoogiState rewardDose(String key, DateTime now) {
+  /// Pays a time of day ([slotKey]) recorded inside its window, more with a
+  /// photo. Returns `this` when it already paid.
+  BoogiState rewardDose(String key, DateTime now, {bool photo = false}) {
     if (rewarded.contains(key)) return this;
     final state = on(now);
     final cutoff = dayKey(calendarDay(now, -60));
     return state
-        ._earn(dosePay, now)
+        ._earn(photo ? photoPay : dosePay, now)
         .copyWith(
-          xp: state.xp + doseXp,
+          xp: state.xp + doseXp + (photo ? 10 : 0),
           rewarded: {
             for (final item in rewarded)
               if (item.split('/').last.compareTo(cutoff) >= 0) item,

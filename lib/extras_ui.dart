@@ -9,11 +9,21 @@ import 'boogi_ui.dart';
 import 'dose.dart';
 import 'family_ui.dart';
 import 'interactions.dart';
+import 'medicine_group.dart';
 import 'ranking.dart';
 import 'tokens.dart';
 import 'voice.dart';
 
-/// Rings like an incoming call from 부기. Pops true when answered.
+/// What the person did with 부기's call.
+enum CallAnswer {
+  answer,
+  later,
+
+  /// Answer, and from now on get quiet notifications instead of calls.
+  quiet,
+}
+
+/// Rings like an incoming call from 부기. Pops a [CallAnswer].
 class BoogiCallScreen extends StatefulWidget {
   const BoogiCallScreen({
     super.key,
@@ -192,15 +202,30 @@ class _BoogiCallScreenState extends State<BoogiCallScreen>
                             label: '나중에',
                             icon: Icons.call_end_rounded,
                             color: YaksonColor.danger,
-                            onPressed: () => Navigator.pop(context, false),
+                            onPressed: () =>
+                                Navigator.pop(context, CallAnswer.later),
                           ),
                           _round(
                             label: '받기',
                             icon: Icons.call_rounded,
                             color: YaksonColor.brand,
-                            onPressed: () => Navigator.pop(context, true),
+                            onPressed: () =>
+                                Navigator.pop(context, CallAnswer.answer),
                           ),
                         ],
+                      ),
+                      const SizedBox(height: 20),
+                      TextButton(
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(56, 56),
+                        ),
+                        onPressed: () =>
+                            Navigator.pop(context, CallAnswer.quiet),
+                        child: Text(
+                          '전화가 번거로우면: 알림으로 받기',
+                          textAlign: TextAlign.center,
+                          style: type(18, c: YaksonColor.boogiText),
+                        ),
                       ),
                     ],
                   ),
@@ -569,6 +594,8 @@ class _PrescriptionReviewState extends State<PrescriptionReview> {
                 ),
                 subtitle: Text(
                   [
+                    if (widget.read[index].group case final MedicineGroup group)
+                      group.label,
                     widget.read[index].minutes.map(timeText).join(', '),
                     if (widget.read[index].note.isNotEmpty)
                       widget.read[index].note,
@@ -722,7 +749,8 @@ class _RankingPageState extends State<RankingPage> {
       padding: const EdgeInsets.only(bottom: 8),
       child: Semantics(
         label:
-            '${row.rank}위 ${mine ? '나, ' : ''}$name, ${row.points}점, 레벨 ${row.level}',
+            '${row.rank}위 ${mine ? '나, ' : ''}$name, ${row.points}점, '
+            '레벨 ${row.level} ${BoogiState.titleAt(row.level)}',
         excludeSemantics: true,
         child: CardSurface(
           color: mine ? YaksonColor.boogiSubtle : YaksonColor.surface,
@@ -744,7 +772,7 @@ class _RankingPageState extends State<RankingPage> {
                       style: type(20, w: FontWeight.w800),
                     ),
                     Text(
-                      '레벨 ${row.level}',
+                      '레벨 ${row.level} · ${BoogiState.titleAt(row.level)}',
                       style: type(16, c: YaksonColor.secondary),
                     ),
                   ],

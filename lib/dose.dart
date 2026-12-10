@@ -1,3 +1,5 @@
+import 'medicine_group.dart';
+
 String clockText(DateTime time) => timeText(time.hour * 60 + time.minute);
 
 String timeText(int minute) {
@@ -55,6 +57,7 @@ class Medicine {
     this.schedules, {
     this.active = true,
     this.refill,
+    this.group,
   });
 
   final int id;
@@ -65,6 +68,13 @@ class Medicine {
 
   /// The day the current supply runs out, for refill and revisit reminders.
   final DateTime? refill;
+
+  /// What the medicine is for, when the photo reading or the person said
+  /// so. Null means the app guesses from the name ([kind]).
+  final MedicineGroup? group;
+
+  /// The group to show the medicine in.
+  MedicineGroup get kind => group ?? guessGroup(name) ?? MedicineGroup.other;
 
   /// Days of supply left, or null when no refill day is set.
   int? daysLeft(DateTime now) {
@@ -87,6 +97,7 @@ class Medicine {
       final String day => DateTime.parse(day),
       _ => null,
     },
+    group: MedicineGroup.byName(json['group'] as String?),
   );
 
   Map<String, Object> toJson() => {
@@ -96,6 +107,7 @@ class Medicine {
     'schedules': schedules.map((item) => item.toJson()).toList(),
     'active': active,
     'refill': ?refill?.toIso8601String(),
+    'group': ?group?.name,
   };
 }
 
@@ -111,6 +123,8 @@ class Dose {
     this.takenAt,
     this.unsureAt,
     this.closed = false,
+    this.via,
+    this.proof = false,
   });
 
   final int medicineId;
@@ -123,6 +137,13 @@ class Dose {
   /// When the person said they could not remember taking it.
   final DateTime? unsureAt;
   final bool closed;
+
+  /// How the dose was recorded: 'call' (answering 부기's call), 'alarm' (a
+  /// reminder), 'app' (a button) or 'voice'. Null for older records.
+  final String? via;
+
+  /// Recorded with a photo of the medicine as proof.
+  final bool proof;
 
   // A daily schedule retains its identity when its time is edited.
   String get key => '$scheduleId/${calendarDay(due).toIso8601String()}';
@@ -139,8 +160,16 @@ class Dose {
   bool canRecord(DateTime now) =>
       status(now) == DoseStatus.scheduled && !now.isBefore(start);
 
-  Dose recorded(DateTime now) =>
-      Dose(medicineId, scheduleId, name, note, due, takenAt: now);
+  Dose recorded(DateTime now, {String? via, bool proof = false}) => Dose(
+    medicineId,
+    scheduleId,
+    name,
+    note,
+    due,
+    takenAt: now,
+    via: via,
+    proof: proof,
+  );
 
   Dose markedUnsure(DateTime now) =>
       Dose(medicineId, scheduleId, name, note, due, unsureAt: now);
@@ -160,6 +189,13 @@ class Dose {
       takenAt: taken == null ? null : DateTime.parse(taken),
       unsureAt: unsure == null ? null : DateTime.parse(unsure),
       closed: json['closed'] as bool,
+      via: switch (json['via']) {
+        final String via
+            when const {'call', 'alarm', 'app', 'voice'}.contains(via) =>
+          via,
+        _ => null,
+      },
+      proof: json['proof'] == true,
     );
   }
 
@@ -172,9 +208,15 @@ class Dose {
     'recordedAt': takenAt?.toIso8601String(),
     'unsureAt': ?unsureAt?.toIso8601String(),
     'closed': closed,
-    if (takenAt != null) 'method': 'manual',
+    'via': ?via,
+    if (proof) 'proof': true,
   };
 }
+
+/// One key for all the doses due at the same time on the same day, so a
+/// time of day pays its coins once however many medicines it has.
+String slotKey(DateTime due) =>
+    'at${due.hour * 60 + due.minute}/${calendarDay(due).toIso8601String()}';
 
 /// A day to see the doctor, such as a check-up or getting a new
 /// prescription before the medicine runs out.
@@ -334,10 +376,12 @@ class DoseBook {
     ...onDay(calendarDay(now, 1)),
   ];
 
+  /// Adds or updates a medicine. [group] null keeps the group it had.
   DoseBook saveMedicine(
     MedicineDraft draft,
     DateTime now, {
     Medicine? previous,
+    MedicineGroup? group,
   }) {
     var id = nextId;
     final medicineId = previous?.id ?? id++;
@@ -361,6 +405,7 @@ class DoseBook {
       draft.note,
       schedules,
       refill: draft.refill,
+      group: group ?? previous?.group,
     );
     return DoseBook(
       medicines: [
@@ -385,6 +430,7 @@ class DoseBook {
             entry.schedules,
             active: false,
             refill: entry.refill,
+            group: entry.group,
           )
         else
           entry,
@@ -394,19 +440,62 @@ class DoseBook {
     visits: visits,
   );
 
-  DoseBook record(String key, DateTime now) => _resolve(key, now, true);
+  /// The group of the medicine [dose] belongs to.
+  MedicineGroup groupOf(Dose dose) {
+    for (final medicine in medicines) {
+      if (medicine.id == dose.medicineId) return medicine.kind;
+    }
+    return guessGroup(dose.name) ?? MedicineGroup.other;
+  }
+
+  /// Sets the groups of the medicines in [groups] (by id), keeping the rest.
+  DoseBook withGroups(Map<int, MedicineGroup> groups) => DoseBook(
+    medicines: [
+      for (final entry in medicines)
+        if (groups[entry.id] case final MedicineGroup group)
+          Medicine(
+            entry.id,
+            entry.name,
+            entry.note,
+            entry.schedules,
+            active: entry.active,
+            refill: entry.refill,
+            group: group,
+          )
+        else
+          entry,
+    ],
+    history: history,
+    nextId: nextId,
+    visits: visits,
+  );
+
+  DoseBook record(
+    String key,
+    DateTime now, {
+    String? via,
+    bool proof = false,
+  }) => _resolve(key, now, true, via: via, proof: proof);
 
   /// Keeps an honest "I can't remember" answer instead of guessing.
   DoseBook markUnsure(String key, DateTime now) => _resolve(key, now, false);
 
-  DoseBook _resolve(String key, DateTime now, bool taken) {
+  DoseBook _resolve(
+    String key,
+    DateTime now,
+    bool taken, {
+    String? via,
+    bool proof = false,
+  }) {
     final dose = near(now).where((item) => item.key == key).firstOrNull;
     if (dose == null || !dose.canRecord(now)) return this;
     return DoseBook(
       medicines: medicines,
       history: {
         ...history,
-        key: taken ? dose.recorded(now) : dose.markedUnsure(now),
+        key: taken
+            ? dose.recorded(now, via: via, proof: proof)
+            : dose.markedUnsure(now),
       },
       nextId: nextId,
       visits: visits,

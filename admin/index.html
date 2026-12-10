@@ -51,7 +51,7 @@
   .chart svg { width: 100%; height: 240px; display: block; }
   .chart .axis { fill: var(--muted); font-size: 11px; }
   .chart .grid { stroke: var(--line); stroke-width: 1; }
-  .chart .bar { fill: var(--brand); }
+  .chart .bar { fill: var(--s1); }
   .chart .hit { fill: transparent; cursor: default; }
   .chart .hit:hover + .bar, .chart g:hover .bar { fill: var(--brand-strong); }
   .tip {
@@ -82,21 +82,177 @@
     button.quiet { color: var(--ink); }
     .tip { background: #f2f4f6; color: #101418; }
   }
+
+  /* Chart series slots (validated: adjacent CVD ΔE ≥ 11 in both modes). */
+  :root { --s1: #257de0; --s2: #f47230; --s3: #00b894; --s4: #f2a600; --axis: #c2c2c2; }
+  @media (prefers-color-scheme: dark) {
+    :root { --s1: #338ced; --s2: #e76624; --s3: #00a888; --s4: #d28e05; --axis: #474747; }
+  }
+  .tabs { display: flex; gap: 8px; margin-bottom: 16px; flex-wrap: wrap; }
+  .tabs button[aria-selected="true"] { background: var(--ink); color: var(--surface); }
+  .panel[hidden] { display: none; }
+  .connect { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .connect input {
+    font: inherit; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--ink); min-width: 260px;
+  }
+  .status { color: var(--muted); font-size: 14px; margin: 8px 0 0; }
+  .status.bad { color: var(--danger); font-weight: 700; }
+  .banner {
+    background: var(--warn-subtle); color: var(--warn); border-radius: 14px;
+    padding: 10px 14px; font-weight: 700; margin-bottom: 16px;
+  }
+  .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+  .grid2 > .card { margin-bottom: 0; }
+  .card h3 { margin: 0 0 8px; font-size: 16px; color: var(--ink); }
+  .legend { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0 0 10px; font-size: 14px; color: var(--muted); }
+  .legend span::before {
+    content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px;
+    background: var(--c); margin-right: 6px; vertical-align: 0;
+  }
+  .hbars { display: grid; grid-template-columns: minmax(90px, max-content) 1fr 56px; gap: 8px 10px; align-items: center; font-size: 14px; }
+  .hbars .name { color: var(--body); }
+  .hbars .name small { color: var(--muted); }
+  .hbars .track { position: relative; height: 18px; }
+  .hbars .fill { height: 100%; border-radius: 0 4px 4px 0; background: var(--c, var(--s1)); min-width: 2px; }
+  .hbars .val { color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .hbars .track:focus-visible, .seg > div:focus-visible, .chart [tabindex]:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+  .seg { display: flex; gap: 2px; height: 28px; border-radius: 6px; overflow: hidden; margin-bottom: 10px; }
+  .seg > div { background: var(--c); min-width: 2px; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 13px; font-weight: 700; }
+  .seg > div.dark-ink { color: #0b0b0b; }
+  .measure { margin-bottom: 16px; }
+  .measure .scale { color: var(--muted); font-size: 13px; margin: 0 0 6px; }
+  details.table { margin-top: 12px; }
+  details.table summary { cursor: pointer; color: var(--muted); font-size: 14px; font-weight: 700; }
+  details.table table { margin-top: 8px; }
+  .chart .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .chart .dot { stroke: var(--surface); stroke-width: 2; }
+  .chart .end { font-size: 12px; font-weight: 700; fill: var(--ink); }
+  .chart .cross { stroke: var(--axis); stroke-width: 1; display: none; }
+  .chart .baseline { stroke: var(--axis); stroke-width: 1; }
+  .chart .col { fill: var(--s1); }
+  .chart g:hover .col, .chart g:focus .col { opacity: .8; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 0; }
 </style>
 </head>
 <body>
 <header>
   <div>
     <h1>부기야, 부탁해! 리빙랩 운영 화면</h1>
-    <p>참여자가 앱의 가족 화면에서 보낸 리포트(JSON)를 모아 봐요. 파일은 이 브라우저 안에서만 읽고 어디에도 올리지 않아요.</p>
-  </div>
-  <div class="controls">
-    <label class="file">리포트 파일 열기<input id="files" type="file" accept=".json,application/json" multiple></label>
-    <button class="quiet" id="sample" type="button">예시 데이터 보기</button>
-    <button class="quiet" id="clear" type="button">비우기</button>
+    <p>참여자 앱이 연구 서버로 보낸 기록을 그래프와 표로 봐요. 예전 방식의 리포트 파일(JSON)도 열 수 있어요. 파일은 이 브라우저 안에서만 읽어요.</p>
   </div>
 </header>
 <main>
+  <div class="tabs" role="tablist" aria-label="데이터 출처">
+    <button class="quiet" type="button" role="tab" id="tabLab" aria-selected="true" aria-controls="panelLab">연구 서버 (리빙랩)</button>
+    <button class="quiet" type="button" role="tab" id="tabFiles" aria-selected="false" aria-controls="panelFiles">리포트 파일</button>
+  </div>
+
+  <div class="panel" id="panelLab" role="tabpanel" aria-labelledby="tabLab">
+    <section class="card">
+      <h2>연구 서버에서 불러오기</h2>
+      <p class="note">참여에 동의한 분들의 앱이 보낸 기록을 운영자 암호로 불러와요. 암호는 이 화면에만 잠깐 두고 저장하지 않아요. 이름·전화번호·위치·사진은 서버에 없고 참여 코드로만 구분해요.</p>
+      <form class="connect" id="connect" autocomplete="off">
+        <input id="passcode" type="password" placeholder="운영자 암호 (예: XXXX-XXXX-…)" aria-label="운영자 암호" autocomplete="off" spellcheck="false">
+        <button type="submit" id="load">불러오기</button>
+        <button class="quiet" type="button" id="labSample">예시 데이터 보기</button>
+      </form>
+      <p class="status" id="labStatus" role="status">아직 불러오지 않았어요.</p>
+      <div class="actions" id="labActions" hidden>
+        <button class="quiet" type="button" data-csv="people">참여자 CSV</button>
+        <button class="quiet" type="button" data-csv="doses">복약 기록 CSV</button>
+        <button class="quiet" type="button" data-csv="days">하루 기록 CSV</button>
+        <button class="quiet" type="button" data-csv="summary">발표용 요약 CSV</button>
+      </div>
+    </section>
+
+    <div id="labBody" hidden>
+      <div class="banner" id="sampleBanner" hidden>예시 데이터예요. 실제 참여자 기록이 아니에요. 발표에는 서버에서 불러온 기록을 써 주세요.</div>
+
+      <section class="tiles" aria-label="연구 요약">
+        <div class="tile"><div class="label">참여자</div><div class="value" id="lPeople">0명</div><div class="sub" id="lPeopleSub">목표 10명</div></div>
+        <div class="tile"><div class="label">복약률</div><div class="value" id="lAdherence">-</div><div class="sub">먹음 ÷ (먹음 + 놓침 + 기억 안 남)</div></div>
+        <div class="tile"><div class="label">제때 먹은 비율</div><div class="value" id="lOnTime">-</div><div class="sub">예정 시간 앞뒤 1시간 안에 먹음</div></div>
+        <div class="tile"><div class="label">사진 인증</div><div class="value" id="lProof">-</div><div class="sub" id="lProofSub">먹은 약 중 사진으로 인증</div></div>
+        <div class="tile"><div class="label">나들이 다녀온 날</div><div class="value" id="lOuting">-</div><div class="sub" id="lOutingSub">퀘스트를 켠 날 중</div></div>
+      </section>
+
+      <section class="card">
+        <h2>참여 주차별 복약률</h2>
+        <p class="note">참여를 시작한 날을 1주차로 맞춰 모든 참여자의 기록을 합쳤어요. 점 위에 마우스를 올리면 값이 보여요.</p>
+        <div class="legend"><span style="--c: var(--s1)">복약률</span><span style="--c: var(--s2)">제때 먹은 비율</span></div>
+        <div class="chart" id="weekChart"></div>
+        <details class="table"><summary>표로 보기</summary><div class="scroll"><table><thead><tr><th>주차</th><th>참여자</th><th>정해진 복약</th><th>먹음</th><th>복약률</th><th>제때 먹은 비율</th></tr></thead><tbody id="weekTable"></tbody></table></div></details>
+      </section>
+
+      <section class="card">
+        <h2>날짜별 복약률 (최근 28일)</h2>
+        <p class="note">그날 기록이 있는 참여자를 모두 합친 값이에요.</p>
+        <div class="chart" id="dayChart"></div>
+        <details class="table"><summary>표로 보기</summary><div class="scroll"><table><thead><tr><th>날짜</th><th>참여자</th><th>정해진 복약</th><th>먹음</th><th>복약률</th></tr></thead><tbody id="dayTable"></tbody></table></div></details>
+      </section>
+
+      <section class="card">
+        <h2>시작 설문과 끝 설문 비교</h2>
+        <p class="note" id="surveyNote"></p>
+        <div class="legend"><span style="--c: var(--s1)">시작 설문</span><span style="--c: var(--s2)">끝 설문</span></div>
+        <div id="surveyChart"></div>
+        <details class="table"><summary>표로 보기</summary><div class="scroll"><table><thead><tr><th>질문</th><th>시작 평균</th><th>끝 평균</th><th>답한 사람</th></tr></thead><tbody id="surveyTable"></tbody></table></div></details>
+      </section>
+
+      <div class="grid2">
+        <section class="card">
+          <h2>끝 설문: 부기에 대한 생각</h2>
+          <p class="note">1점(전혀 아니에요) ~ 5점(아주 그래요)의 평균이에요.</p>
+          <div id="likeChart"></div>
+          <h3 style="margin-top:12px">앞으로도 계속 쓰고 싶으세요?</h3>
+          <div id="keepChart"></div>
+        </section>
+        <section class="card">
+          <h2>어떻게 기록했나요?</h2>
+          <p class="note">먹었다고 기록한 방법의 비율이에요. 부기 전화가 얼마나 도움이 되는지 볼 수 있어요.</p>
+          <div id="viaChart"></div>
+          <h3 style="margin-top:12px">나들이한 날과 안 한 날의 복약률</h3>
+          <div id="outingChart"></div>
+        </section>
+      </div>
+
+      <section class="card" style="margin-top:16px">
+        <h2>누구에게 잘 맞았나요? (집단별 복약률)</h2>
+        <p class="note">이름 옆 숫자는 그 집단의 참여자 수예요. 참여자가 적은 집단은 차이를 크게 해석하지 마세요. 앓는 병은 여러 개 고를 수 있어 한 사람이 여러 줄에 들어가요.</p>
+        <div class="grid2">
+          <div><h3>나이대</h3><div id="byAge"></div></div>
+          <div><h3>혼자 사는지</h3><div id="byAlone"></div></div>
+          <div><h3>드시는 약 개수</h3><div id="byCount"></div></div>
+          <div><h3>앓는 병</h3><div id="byCondition"></div></div>
+          <div><h3>약 종류</h3><div id="byGroup"></div></div>
+          <div><h3>휴대폰 익숙한 정도</h3><div id="bySkill"></div></div>
+        </div>
+      </section>
+
+      <section class="card" style="margin-top:16px">
+        <h2>참여자별 현황</h2>
+        <p class="note">복약률이 낮은 참여자가 위에 와요. 마지막 전송이 이틀 넘게 없으면 앱을 열지 않으셨거나 인터넷이 안 된 거예요.</p>
+        <div class="scroll">
+          <table>
+            <thead><tr>
+              <th>참여 코드</th><th>참여</th><th>나이대·성별</th><th>혼자</th><th>약</th>
+              <th>복약률</th><th>제때</th><th>사진 인증</th><th>주로 기록한 방법</th><th>설문</th><th>마지막 전송</th>
+            </tr></thead>
+            <tbody id="labPeople"><tr><td colspan="11" class="empty">불러온 기록이 없어요.</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div class="panel" id="panelFiles" role="tabpanel" aria-labelledby="tabFiles" hidden>
+    <div class="controls" style="margin-bottom:12px">
+      <label class="file">리포트 파일 열기<input id="files" type="file" accept=".json,application/json" multiple></label>
+      <button class="quiet" id="sample" type="button">예시 데이터 보기</button>
+      <button class="quiet" id="clear" type="button">비우기</button>
+    </div>
+
   <div class="drop" id="drop">리포트 파일을 여기로 끌어다 놓아도 돼요. 같은 참여자의 리포트가 여러 개면 가장 최근 것만 써요.</div>
 
   <section class="tiles" aria-label="요약">
@@ -142,10 +298,9 @@
       </table>
     </div>
   </section>
-
+  </div>
 </main>
 <footer>BOOGI ©2021. Busan Metropolitan City All Rights Reserved. · 부기 캐릭터는 공공누리 제4유형 조건으로 사용해요.</footer>
-
 <script>
 const reports = new Map();
 const $ = (id) => document.getElementById(id);
@@ -322,6 +477,541 @@ const drop = $('drop');
 ['dragenter', 'dragover'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.add('over'); }));
 ['dragleave', 'drop'].forEach((t) => drop.addEventListener(t, (e) => { e.preventDefault(); drop.classList.remove('over'); }));
 drop.addEventListener('drop', (e) => readFiles(e.dataTransfer.files));
+
+// ── 연구 서버 (리빙랩) ────────────────────────────────────────────────
+const LAB_HOST = 'https://dmvalavdmwcbiolffrof.supabase.co';
+// The publishable key is public by design: it only reaches the functions
+// the database allows, and boogi_lab_admin also needs the operator passcode.
+const LAB_KEY = 'sb_publishable_PNaF5Y3GUznceaxcNtAeIg_MYWK9vaq';
+
+const AGE = { under60: '60세 미만', '60-64': '60~64세', '65-69': '65~69세', '70-74': '70~74세', '75-79': '75~79세', '80+': '80세 이상' };
+const SEX = { female: '여자', male: '남자', none: '말 안 함' };
+const CONDITION = { bp: '고혈압', diabetes: '당뇨', lipid: '고지혈증', joint: '관절·통증', heart: '심장', other: '그 밖의 병' };
+const SKILL = { good: '잘 써요', some: '조금 써요', hard: '어려워요' };
+const VIA = { call: '부기 전화', alarm: '알림', app: '앱에서 직접', voice: '말로' };
+const KEEP = { yes: '네', unsure: '잘 모르겠어요', no: '아니요' };
+const GROUP = {
+  diabetes: '당뇨약', pressure: '혈압약', lipid: '고지혈증약', heart: '심장·혈전약', brain: '치매·뇌혈관약',
+  mind: '수면·마음약', thyroid: '갑상선약', bone: '뼈 건강약', urine: '전립선·소변약', stomach: '위장약',
+  cold: '감기·기침약', allergy: '염증·알레르기약', antibiotic: '항생제', pain: '통증·관절약', supplement: '영양제', other: '그 밖의 약',
+};
+const SERIES = ['var(--s1)', 'var(--s2)', 'var(--s3)', 'var(--s4)'];
+// Series slots whose light fill needs dark text inside (yellow).
+const DARK_INK = new Set(['var(--s4)']);
+
+let lab = null;
+let labSample = false;
+
+const pct = (n, d) => (d ? Math.round((n * 100) / d) : null);
+const pctText = (v) => (v == null ? '-' : `${v}%`);
+const toDate = (iso) => new Date(`${iso}T00:00:00`);
+const dayDiff = (a, b) => Math.round((toDate(b) - toDate(a)) / 86400000);
+const shortDay = (iso) => { const d = toDate(iso); return `${d.getMonth() + 1}/${d.getDate()}`; };
+const fixed = (v, digits = 1) => (v == null ? '-' : v.toFixed(digits));
+const avg = (list) => (list.length ? list.reduce((s, v) => s + v, 0) / list.length : null);
+
+/// Turns the server's compact rows into named fields.
+function shape(data) {
+  const people = (data.people || []).map((p) => ({ ...p, medicines: Array.isArray(p.medicines) ? p.medicines : [], conditions: p.conditions || [] }));
+  const doses = (data.doses || []).map((r) => ({
+    p: r[0], day: r[1], due: r[2], medicineId: r[3], medicine: r[4], status: r[5],
+    taken: r[6], delay: r[7], via: r[8], proof: r[9] === true, group: r[10] || null,
+  }));
+  const days = (data.days || []).map((r) => ({
+    p: r[0], day: r[1], opens: r[2], water: r[3], walk: r[4], sleep: r[5],
+    systolic: r[6], diastolic: r[7], glucose: r[8], weight: r[9], points: r[10], outing: r.length > 11 ? r[11] : null,
+  }));
+  return { createdAt: data.createdAt, people, doses, days };
+}
+
+function tally(doses) {
+  let settled = 0, taken = 0, onTime = 0, proof = 0, unsure = 0;
+  for (const d of doses) {
+    settled++;
+    if (d.status === 'taken') {
+      taken++;
+      if (d.delay != null && Math.abs(d.delay) <= 60) onTime++;
+      if (d.proof) proof++;
+    } else if (d.status === 'unsure') unsure++;
+  }
+  return { settled, taken, onTime, proof, unsure, rate: pct(taken, settled), onTimeRate: pct(onTime, settled), proofRate: pct(proof, taken) };
+}
+
+function analyze(raw) {
+  const data = shape(raw);
+  const byPerson = new Map(data.people.map((p) => [p.participant, p]));
+  const dosesOf = new Map();
+  for (const d of data.doses) {
+    if (!dosesOf.has(d.p)) dosesOf.set(d.p, []);
+    dosesOf.get(d.p).push(d);
+  }
+  const all = tally(data.doses);
+
+  // Weeks counted from each person's first day.
+  const weeks = new Map();
+  for (const d of data.doses) {
+    const person = byPerson.get(d.p);
+    if (!person) continue;
+    const week = Math.floor(dayDiff(person.joinedOn, d.day) / 7) + 1;
+    if (week < 1) continue;
+    if (!weeks.has(week)) weeks.set(week, { doses: [], people: new Set() });
+    weeks.get(week).doses.push(d);
+    weeks.get(week).people.add(d.p);
+  }
+  const weekRows = [...weeks.keys()].sort((a, b) => a - b).map((w) => ({ week: w, people: weeks.get(w).people.size, ...tally(weeks.get(w).doses) }));
+
+  const byDay = new Map();
+  for (const d of data.doses) {
+    if (!byDay.has(d.day)) byDay.set(d.day, { doses: [], people: new Set() });
+    byDay.get(d.day).doses.push(d);
+    byDay.get(d.day).people.add(d.p);
+  }
+  const dayRows = [...byDay.keys()].sort().slice(-28).map((day) => ({ day, people: byDay.get(day).people.size, ...tally(byDay.get(day).doses) }));
+
+  const via = {};
+  for (const d of data.doses) if (d.status === 'taken' && d.via) via[d.via] = (via[d.via] || 0) + 1;
+
+  // Days with the outing quest on, and adherence on days out or in.
+  const outingDays = data.days.filter((d) => d.outing === true || d.outing === false);
+  const out = new Set(outingDays.filter((d) => d.outing).map((d) => `${d.p}|${d.day}`));
+  const stayed = new Set(outingDays.filter((d) => !d.outing).map((d) => `${d.p}|${d.day}`));
+  const outing = {
+    on: outingDays.length,
+    went: out.size,
+    wentRate: tally(data.doses.filter((d) => out.has(`${d.p}|${d.day}`))),
+    stayedRate: tally(data.doses.filter((d) => stayed.has(`${d.p}|${d.day}`))),
+  };
+
+  // Adherence by a feature of the person (a person may fall in several).
+  const breakdown = (keysOf, labels) => {
+    const groups = new Map();
+    for (const person of data.people) {
+      for (const key of keysOf(person)) {
+        if (key == null || key === '') continue;
+        if (!groups.has(key)) groups.set(key, { people: 0, doses: [] });
+        const g = groups.get(key);
+        g.people++;
+        g.doses.push(...(dosesOf.get(person.participant) || []));
+      }
+    }
+    const order = labels ? Object.keys(labels) : [...groups.keys()];
+    return order.filter((k) => groups.has(k)).map((k) => ({ key: k, label: labels ? labels[k] : k, people: groups.get(k).people, ...tally(groups.get(k).doses) }));
+  };
+  const countBand = (p) => { const n = p.medicines.length; return [n === 0 ? null : n <= 2 ? '1~2개' : n <= 4 ? '3~4개' : '5개 이상']; };
+  const groups = new Map();
+  for (const d of data.doses) {
+    const key = d.group || 'other';
+    if (!groups.has(key)) groups.set(key, { doses: [], people: new Set() });
+    groups.get(key).doses.push(d);
+    groups.get(key).people.add(d.p);
+  }
+  const byGroup = Object.keys(GROUP).filter((k) => groups.has(k)).map((k) => ({ key: k, label: GROUP[k], people: groups.get(k).people.size, ...tally(groups.get(k).doses) }));
+
+  // Surveys: compare only the people who answered both.
+  const paired = data.people.filter((p) => p.pre && p.post);
+  const pre = data.people.filter((p) => p.pre);
+  const post = data.people.filter((p) => p.post);
+  const field = (list, side, key) => avg(list.map((p) => p[side]?.[key]).filter((v) => typeof v === 'number'));
+  const survey = [
+    { key: 'missedDays', title: '지난 1주일 약을 빠뜨린 날', scale: '0~7일 · 적을수록 좋아요', max: 7, unit: '일' },
+    { key: 'forget', title: '약 먹을 시간을 잊는 정도', scale: '0(전혀 없어요) ~ 3(자주 있어요) · 낮을수록 좋아요', max: 3, unit: '점' },
+    { key: 'confidence', title: '제때 챙겨 먹을 자신감', scale: '1(전혀 자신 없어요) ~ 5(아주 자신 있어요) · 높을수록 좋아요', max: 5, unit: '점' },
+  ].map((q) => ({ ...q, pre: field(paired.length ? paired : pre, 'pre', q.key), post: field(paired, 'post', q.key), n: paired.length || pre.length }));
+  const like = [
+    { key: 'easier', title: '약 챙기기가 쉬워졌어요' },
+    { key: 'satisfied', title: '부기 앱이 마음에 들어요' },
+    { key: 'familyCalm', title: '가족이 마음을 놓는 것 같아요' },
+  ].map((q) => {
+    const values = post.map((p) => p.post?.[q.key]).filter((v) => typeof v === 'number');
+    return { ...q, value: avg(values), n: values.length };
+  });
+  const keep = {};
+  for (const p of post) if (p.post.keepUsing) keep[p.post.keepUsing] = (keep[p.post.keepUsing] || 0) + 1;
+
+  const latestDay = data.days.map((d) => d.day).concat(data.doses.map((d) => d.day)).sort().pop();
+  const people = data.people.map((p) => {
+    const t = tally(dosesOf.get(p.participant) || []);
+    const vias = {};
+    for (const d of dosesOf.get(p.participant) || []) if (d.status === 'taken' && d.via) vias[d.via] = (vias[d.via] || 0) + 1;
+    const topVia = Object.entries(vias).sort((a, b) => b[1] - a[1])[0];
+    const pDays = data.days.filter((d) => d.p === p.participant);
+    return {
+      ...p, ...t,
+      dayOf: latestDay ? dayDiff(p.joinedOn, latestDay) + 1 : null,
+      topVia: topVia ? `${VIA[topVia[0]] || topVia[0]} ${pct(topVia[1], t.taken)}%` : '-',
+      outingDays: pDays.filter((d) => d.outing === true).length,
+      opens: avg(pDays.map((d) => d.opens || 0)),
+    };
+  });
+
+  return { data, all, weekRows, dayRows, via, outing, survey, like, keep, paired: paired.length, pre: pre.length, post: post.length,
+    byAge: breakdown((p) => [p.ageBand], AGE),
+    byAlone: breakdown((p) => [p.alone == null ? null : p.alone ? 'alone' : 'family'], { alone: '혼자 살아요', family: '가족과 살아요' }),
+    byCount: breakdown(countBand, { '1~2개': '1~2개', '3~4개': '3~4개', '5개 이상': '5개 이상' }),
+    byCondition: breakdown((p) => p.conditions, CONDITION),
+    bySkill: breakdown((p) => [p.phoneSkill], SKILL),
+    byGroup, people };
+}
+
+// ── Charts ──
+function bindTips(box) {
+  const tip = document.createElement('div');
+  tip.className = 'tip';
+  box.appendChild(tip);
+  box.querySelectorAll('[data-tip]').forEach((el) => {
+    const show = () => {
+      const area = box.getBoundingClientRect();
+      const mark = (el.querySelector('[data-anchor]') || el).getBoundingClientRect();
+      tip.textContent = el.dataset.tip;
+      tip.style.display = 'block';
+      tip.style.left = `${mark.left + mark.width / 2 - area.left}px`;
+      tip.style.top = `${mark.top - area.top}px`;
+      el.dispatchEvent(new CustomEvent('tipshow'));
+    };
+    const hide = () => { tip.style.display = 'none'; el.dispatchEvent(new CustomEvent('tiphide')); };
+    el.addEventListener('mouseenter', show);
+    el.addEventListener('focus', show);
+    el.addEventListener('mouseleave', hide);
+    el.addEventListener('blur', hide);
+  });
+}
+
+/// Two percentage lines over study weeks, one axis (0–100%).
+function lineChart(box, rows, series) {
+  if (!rows.length) { box.innerHTML = '<p class="empty">아직 기록이 없어요.</p>'; return; }
+  const W = 960, H = 260, L = 40, R = 150, T = 16, B = 30;
+  const n = rows.length;
+  const x = (i) => (n === 1 ? L + (W - L - R) / 2 : L + (i * (W - L - R)) / (n - 1));
+  const y = (p) => T + (H - T - B) * (1 - p / 100);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="참여 주차별 복약률과 제때 먹은 비율 꺾은선 그래프">`;
+  for (const p of [0, 25, 50, 75, 100]) {
+    svg += `<line class="${p === 0 ? 'baseline' : 'grid'}" x1="${L}" x2="${W - R + 8}" y1="${y(p)}" y2="${y(p)}"/>`
+      + `<text class="axis" x="${L - 6}" y="${y(p) + 4}" text-anchor="end">${p}%</text>`;
+  }
+  rows.forEach((r, i) => { svg += `<text class="axis" x="${x(i)}" y="${H - 8}" text-anchor="middle">${r.week}주차</text>`; });
+  const ends = [];
+  series.forEach((s, k) => {
+    const pts = rows.map((r, i) => (r[s.key] == null ? null : [x(i), y(r[s.key])])).filter(Boolean);
+    if (pts.length > 1) svg += `<path class="line" stroke="${SERIES[k]}" d="M${pts.map((p) => p.join(',')).join(' L')}"/>`;
+    const last = rows[rows.length - 1][s.key];
+    if (last != null) ends.push({ k, y: y(last), label: `${s.name} ${last}%` });
+  });
+  // End labels, pushed apart when the lines end close together.
+  ends.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 16) ends[i].y = ends[i - 1].y + 16;
+  for (const e of ends) svg += `<text class="end" x="${x(n - 1) + 10}" y="${e.y + 4}">${esc(e.label)}</text>`;
+  rows.forEach((r, i) => {
+    const band = n === 1 ? W - L - R : (W - L - R) / (n - 1);
+    const tipText = `${r.week}주차 · 복약률 ${pctText(r.rate)} · 제때 ${pctText(r.onTimeRate)} (${r.people}명)`;
+    svg += `<g data-tip="${esc(tipText)}" tabindex="0" data-col="${i}">`
+      + `<rect class="hit" x="${x(i) - band / 2}" y="${T}" width="${band}" height="${H - T - B}"/>`
+      + `<line class="cross" x1="${x(i)}" x2="${x(i)}" y1="${T}" y2="${H - B}"/>`;
+    series.forEach((s, k) => {
+      if (r[s.key] == null) return;
+      svg += `<circle class="dot" r="5" cx="${x(i)}" cy="${y(r[s.key])}" fill="${SERIES[k]}"${k === 0 ? ' data-anchor=""' : ''}/>`;
+    });
+    svg += '</g>';
+  });
+  svg += '</svg>';
+  box.innerHTML = svg;
+  box.querySelectorAll('g[data-col]').forEach((g) => {
+    const cross = g.querySelector('.cross');
+    g.addEventListener('tipshow', () => { cross.style.display = 'block'; });
+    g.addEventListener('tiphide', () => { cross.style.display = 'none'; });
+  });
+  bindTips(box);
+}
+
+/// One series of columns: daily adherence.
+function columnChart(box, rows) {
+  if (!rows.length) { box.innerHTML = '<p class="empty">아직 기록이 없어요.</p>'; return; }
+  const W = 960, H = 240, L = 40, B = 28, T = 12;
+  const step = (W - L) / rows.length, bw = Math.min(24, Math.max(4, step - 2));
+  const y = (p) => T + (H - T - B) * (1 - p / 100);
+  let svg = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="날짜별 복약률 막대 그래프">`;
+  for (const p of [0, 50, 100]) svg += `<line class="${p === 0 ? 'baseline' : 'grid'}" x1="${L}" x2="${W}" y1="${y(p)}" y2="${y(p)}"/><text class="axis" x="${L - 6}" y="${y(p) + 4}" text-anchor="end">${p}%</text>`;
+  rows.forEach((r, i) => {
+    const v = r.rate ?? 0;
+    const cx = L + i * step + step / 2, x0 = cx - bw / 2, top = y(v), base = y(0), rr = Math.min(4, bw / 2, base - top);
+    const path = v === 0 ? '' : `M${x0},${base} V${top + rr} Q${x0},${top} ${x0 + rr},${top} H${x0 + bw - rr} Q${x0 + bw},${top} ${x0 + bw},${top + rr} V${base} Z`;
+    svg += `<g data-tip="${esc(`${shortDay(r.day)} · ${pctText(r.rate)} (${r.people}명, ${r.taken}/${r.settled})`)}" tabindex="0">`
+      + `<rect class="hit" x="${L + i * step}" y="${T}" width="${step}" height="${H - T - B}"/>`
+      + (path ? `<path class="col" data-anchor="" d="${path}"/>` : `<rect data-anchor="" x="${x0}" y="${base - 1}" width="${bw}" height="1" fill="none"/>`) + '</g>';
+    if (i % Math.ceil(rows.length / 7) === 0 || i === rows.length - 1) svg += `<text class="axis" x="${cx}" y="${H - 8}" text-anchor="middle">${shortDay(r.day)}</text>`;
+  });
+  svg += '</svg>';
+  box.innerHTML = svg;
+  bindTips(box);
+}
+
+/// Horizontal bars, value at the tip; [rows] have label, value, max, tip.
+function hbars(box, rows, { color = SERIES[0], unit = '%', digits = 0 } = {}) {
+  if (!rows.length) { box.innerHTML = '<p class="empty">아직 기록이 없어요.</p>'; return; }
+  box.innerHTML = `<div class="hbars">${rows.map((r) => {
+    const width = r.value == null ? 0 : Math.max(0, Math.min(100, (r.value * 100) / r.max));
+    const value = r.value == null ? '-' : `${digits ? r.value.toFixed(digits) : Math.round(r.value)}${unit}`;
+    return `<div class="name">${r.label}</div>`
+      + `<div class="track" tabindex="0" data-tip="${esc(r.tip || '')}"><div class="fill" data-anchor="" style="width:${width}%;--c:${r.color || color}"></div></div>`
+      + `<div class="val">${value}</div>`;
+  }).join('')}</div>`;
+  bindTips(box);
+}
+
+/// Adherence rows for one breakdown.
+function rateBars(box, rows) {
+  hbars(box, rows.map((r) => ({
+    label: `${esc(r.label)} <small>· ${r.people}명</small>`, value: r.rate, max: 100,
+    tip: `${r.label}: 복약률 ${pctText(r.rate)}, 제때 ${pctText(r.onTimeRate)} (${r.taken}/${r.settled}번, ${r.people}명)`,
+  })));
+}
+
+/// A part-to-whole bar with a legend that names every part.
+function segments(box, parts) {
+  const total = parts.reduce((s, p) => s + p.value, 0);
+  if (!total) { box.innerHTML = '<p class="empty">아직 기록이 없어요.</p>'; return; }
+  const shown = parts.filter((p) => p.value > 0);
+  box.innerHTML = `<div class="seg" role="img" aria-label="${esc(shown.map((p) => `${p.label} ${pct(p.value, total)}%`).join(', '))}">${shown.map((p) => {
+    const share = pct(p.value, total);
+    const fits = share >= 12;
+    return `<div tabindex="0" data-tip="${esc(`${p.label} ${share}% (${p.value}번)`)}" style="flex:${p.value};--c:${p.color}" class="${DARK_INK.has(p.color) ? 'dark-ink' : ''}">${fits ? `${share}%` : ''}</div>`;
+  }).join('')}</div>`
+    + `<div class="legend">${shown.map((p) => `<span style="--c:${p.color}">${esc(p.label)} ${pct(p.value, total)}% (${p.value})</span>`).join('')}</div>`;
+  box.style.position = 'relative';
+  bindTips(box);
+}
+
+function surveyChart(box, rows) {
+  box.innerHTML = rows.map((q, i) => `<div class="measure"><h3>${esc(q.title)}</h3><p class="scale">${esc(q.scale)}</p><div id="survey${i}"></div></div>`).join('');
+  rows.forEach((q, i) => {
+    hbars($(`survey${i}`), [
+      { label: '시작', value: q.pre, max: q.max, color: SERIES[0], tip: `시작 평균 ${fixed(q.pre)}${q.unit}` },
+      { label: '끝', value: q.post, max: q.max, color: SERIES[1], tip: q.post == null ? '끝 설문이 아직 없어요' : `끝 평균 ${fixed(q.post)}${q.unit}` },
+    ], { unit: q.unit, digits: 1 });
+  });
+}
+
+function renderLab() {
+  if (!lab) return;
+  const a = analyze(lab);
+  $('labBody').hidden = false;
+  $('labActions').hidden = false;
+  $('sampleBanner').hidden = !labSample;
+  $('lPeople').textContent = `${a.data.people.length}명`;
+  $('lPeopleSub').textContent = `목표 10명 · 끝 설문 ${a.post}명`;
+  $('lAdherence').textContent = pctText(a.all.rate);
+  $('lOnTime').textContent = pctText(a.all.onTimeRate);
+  $('lProof').textContent = pctText(a.all.proofRate);
+  $('lProofSub').textContent = `먹은 약 ${a.all.taken}번 중 ${a.all.proof}번 사진으로 인증`;
+  $('lOuting').textContent = pctText(pct(a.outing.went, a.outing.on));
+  $('lOutingSub').textContent = `퀘스트를 켠 ${a.outing.on}일 중 ${a.outing.went}일`;
+
+  lineChart($('weekChart'), a.weekRows, [{ key: 'rate', name: '복약률' }, { key: 'onTimeRate', name: '제때' }]);
+  $('weekTable').innerHTML = a.weekRows.map((r) => `<tr><td>${r.week}주차</td><td class="num">${r.people}명</td><td class="num">${r.settled}</td><td class="num">${r.taken}</td><td class="num">${pctText(r.rate)}</td><td class="num">${pctText(r.onTimeRate)}</td></tr>`).join('');
+  columnChart($('dayChart'), a.dayRows);
+  $('dayTable').innerHTML = a.dayRows.map((r) => `<tr><td>${shortDay(r.day)}</td><td class="num">${r.people}명</td><td class="num">${r.settled}</td><td class="num">${r.taken}</td><td class="num">${pctText(r.rate)}</td></tr>`).join('');
+
+  $('surveyNote').textContent = a.paired
+    ? `시작과 끝 설문에 모두 답한 ${a.paired}명의 평균이에요. 끝 설문은 참여 4주 뒤에 앱이 여쭤봐요.`
+    : `아직 끝 설문에 답한 분이 없어요. 시작 설문 ${a.pre}명의 평균만 보여요. 끝 설문은 참여 4주 뒤에 앱이 여쭤봐요.`;
+  surveyChart($('surveyChart'), a.survey);
+  $('surveyTable').innerHTML = a.survey.map((q) => `<tr><td>${esc(q.title)}</td><td class="num">${fixed(q.pre)}${q.unit}</td><td class="num">${fixed(q.post)}${q.post == null ? '' : q.unit}</td><td class="num">${q.n}명</td></tr>`).join('')
+    + a.like.map((q) => `<tr><td>끝: ${esc(q.title)}</td><td class="num">-</td><td class="num">${fixed(q.value)}${q.value == null ? '' : '점'}</td><td class="num">${q.n}명</td></tr>`).join('');
+
+  hbars($('likeChart'), a.like.map((q) => ({ label: `${esc(q.title)} <small>· ${q.n}명</small>`, value: q.value, max: 5, tip: q.value == null ? '아직 답이 없어요' : `평균 ${fixed(q.value)}점 (${q.n}명)` })), { unit: '점', digits: 1 });
+  segments($('keepChart'), Object.keys(KEEP).map((k, i) => ({ label: KEEP[k], value: a.keep[k] || 0, color: SERIES[i] })));
+  segments($('viaChart'), Object.keys(VIA).map((k, i) => ({ label: VIA[k], value: a.via[k] || 0, color: SERIES[i] })));
+  hbars($('outingChart'), [
+    { label: '나들이한 날', value: a.outing.wentRate.rate, max: 100, tip: `나들이한 날 복약률 ${pctText(a.outing.wentRate.rate)} (${a.outing.wentRate.taken}/${a.outing.wentRate.settled}번)` },
+    { label: '안 한 날', value: a.outing.stayedRate.rate, max: 100, tip: `안 한 날 복약률 ${pctText(a.outing.stayedRate.rate)} (${a.outing.stayedRate.taken}/${a.outing.stayedRate.settled}번)` },
+  ]);
+
+  rateBars($('byAge'), a.byAge);
+  rateBars($('byAlone'), a.byAlone);
+  rateBars($('byCount'), a.byCount);
+  rateBars($('byCondition'), a.byCondition);
+  rateBars($('byGroup'), a.byGroup);
+  rateBars($('bySkill'), a.bySkill);
+
+  const latest = a.data.createdAt ? new Date(a.data.createdAt) : new Date();
+  const rows = [...a.people].sort((x, y) => (x.rate ?? -1) - (y.rate ?? -1) || x.participant.localeCompare(y.participant));
+  $('labPeople').innerHTML = rows.length ? rows.map((p) => {
+    const sent = p.updatedAt ? new Date(p.updatedAt) : null;
+    const quiet = sent && latest - sent > 2 * 86400000;
+    const survey = `${p.pre ? '시작 ✓' : '시작 -'} · ${p.post ? '끝 ✓' : '끝 -'}`;
+    return `<tr><td><strong>${esc(p.participant)}</strong></td><td>${p.dayOf ? `${p.dayOf}일째` : '-'}</td>`
+      + `<td>${esc(AGE[p.ageBand] || '-')} · ${esc(SEX[p.sex] || '-')}</td><td>${p.alone == null ? '-' : p.alone ? '혼자' : '가족과'}</td>`
+      + `<td class="num">${p.medicines.length}개</td><td class="num">${pctText(p.rate)}</td><td class="num">${pctText(p.onTimeRate)}</td>`
+      + `<td class="num">${pctText(p.proofRate)}</td><td>${esc(p.topVia)}</td><td>${survey}</td>`
+      + `<td>${sent ? `${sent.getMonth() + 1}월 ${sent.getDate()}일` : '-'}${quiet ? ' <span class="flag warn">! 이틀 넘게 없음</span>' : ''}</td></tr>`;
+  }).join('') : '<tr><td colspan="11" class="empty">아직 참여자가 없어요.</td></tr>';
+}
+
+// ── CSV ──
+function csvCell(v) {
+  if (v == null) return '';
+  const text = Array.isArray(v) ? v.join(';') : String(v);
+  return /[",\n;]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function download(name, header, rows) {
+  const text = '﻿' + [header, ...rows].map((r) => r.map(csvCell).join(',')).join('\r\n');
+  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function exportCsv(kind) {
+  if (!lab) return;
+  const a = analyze(lab);
+  const stamp = (a.data.createdAt || new Date().toISOString()).slice(0, 10);
+  const tag = labSample ? 'sample-' : '';
+  if (kind === 'people') {
+    download(`boogi-lab-${tag}people-${stamp}.csv`,
+      ['participant', 'joined_on', 'day_of_study', 'age_band', 'sex', 'district', 'alone', 'conditions', 'phone_skill', 'medicine_count', 'medicine_groups',
+        'level', 'app_version', 'os', 'last_sent', 'settled_doses', 'taken_doses', 'adherence_pct', 'on_time_pct', 'photo_proof_pct', 'outing_days', 'opens_per_day',
+        'pre_missed_days', 'pre_forget', 'pre_confidence', 'post_missed_days', 'post_forget', 'post_confidence', 'post_easier', 'post_satisfied', 'post_keep_using', 'post_family_calm'],
+      a.people.map((p) => [p.participant, p.joinedOn, p.dayOf, p.ageBand, p.sex, p.district, p.alone, p.conditions, p.phoneSkill, p.medicines.length,
+        [...new Set(p.medicines.map((m) => m.group).filter(Boolean))], p.level, p.appVersion, p.os, p.updatedAt, p.settled, p.taken, p.rate, p.onTimeRate, p.proofRate,
+        p.outingDays, p.opens == null ? null : p.opens.toFixed(1),
+        p.pre?.missedDays, p.pre?.forget, p.pre?.confidence, p.post?.missedDays, p.post?.forget, p.post?.confidence, p.post?.easier, p.post?.satisfied, p.post?.keepUsing, p.post?.familyCalm]));
+  } else if (kind === 'doses') {
+    download(`boogi-lab-${tag}doses-${stamp}.csv`,
+      ['participant', 'day', 'due', 'medicine_id', 'medicine', 'med_group', 'status', 'taken_at', 'delay_min', 'via', 'photo_proof'],
+      a.data.doses.map((d) => [d.p, d.day, d.due, d.medicineId, d.medicine, d.group, d.status, d.taken, d.delay, d.via, d.proof]));
+  } else if (kind === 'days') {
+    download(`boogi-lab-${tag}days-${stamp}.csv`,
+      ['participant', 'day', 'app_opens', 'water_cups', 'walk_min', 'sleep_hours', 'systolic', 'diastolic', 'glucose', 'weight', 'points', 'outing'],
+      a.data.days.map((d) => [d.p, d.day, d.opens, d.water, d.walk, d.sleep, d.systolic, d.diastolic, d.glucose, d.weight, d.points, d.outing]));
+  } else {
+    const rows = [
+      ['전체', '참여자 수', a.data.people.length, '명'],
+      ['전체', '복약률', a.all.rate, '%'],
+      ['전체', '제때 먹은 비율', a.all.onTimeRate, '%'],
+      ['전체', '사진 인증 비율', a.all.proofRate, '%'],
+      ['전체', '나들이 다녀온 날 비율', pct(a.outing.went, a.outing.on), '%'],
+      ...a.weekRows.flatMap((r) => [[`${r.week}주차`, '복약률', r.rate, '%'], [`${r.week}주차`, '제때 먹은 비율', r.onTimeRate, '%']]),
+      ...a.survey.flatMap((q) => [[`시작 설문`, q.title, q.pre == null ? null : q.pre.toFixed(2), q.unit], [`끝 설문`, q.title, q.post == null ? null : q.post.toFixed(2), q.unit]]),
+      ...a.like.map((q) => ['끝 설문', q.title, q.value == null ? null : q.value.toFixed(2), '점']),
+      ...Object.keys(VIA).map((k) => ['기록 방법', VIA[k], a.via[k] || 0, '번']),
+      ...[['나이대', a.byAge], ['혼자 사는지', a.byAlone], ['약 개수', a.byCount], ['앓는 병', a.byCondition], ['약 종류', a.byGroup], ['휴대폰', a.bySkill]]
+        .flatMap(([name, list]) => list.map((r) => [name, `${r.label} (${r.people}명)`, r.rate, '%'])),
+    ];
+    download(`boogi-lab-${tag}summary-${stamp}.csv`, ['구분', '항목', '값', '단위'], rows);
+  }
+}
+
+// ── Loading ──
+function setStatus(text, bad = false) {
+  $('labStatus').textContent = text;
+  $('labStatus').classList.toggle('bad', bad);
+}
+
+async function loadLab(code) {
+  setStatus('불러오는 중이에요…');
+  $('load').disabled = true;
+  try {
+    const response = await fetch(`${LAB_HOST}/rest/v1/rpc/boogi_lab_admin`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', apikey: LAB_KEY },
+      body: JSON.stringify({ p_key: code }),
+    });
+    if (!response.ok) {
+      const body = await response.text();
+      setStatus(/not allowed/.test(body) ? '암호가 맞지 않아요. 다시 확인해 주세요.' : `서버가 답하지 않았어요 (${response.status}). 잠시 뒤 다시 눌러 주세요.`, true);
+      return;
+    }
+    const data = await response.json();
+    if (!data || !/^boogi-lab-v[12]$/.test(data.format)) { setStatus('알 수 없는 형식이에요.', true); return; }
+    lab = data;
+    labSample = false;
+    renderLab();
+    const when = new Date(data.createdAt || Date.now());
+    setStatus(`${when.toLocaleString('ko-KR')} 기준 · 참여자 ${data.people.length}명 · 복약 기록 ${data.doses.length}개를 불러왔어요.`);
+  } catch {
+    setStatus('인터넷 연결을 확인해 주세요.', true);
+  } finally {
+    $('load').disabled = false;
+  }
+}
+
+/// Ten made-up participants in the server's format, for trying the screen.
+function labSampleData() {
+  let seed = 7;
+  const rand = () => { seed = (seed * 9301 + 49297) % 233280; return seed / 233280; };
+  const pick = (list) => list[Math.floor(rand() * list.length)];
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const kits = [
+    [['혈압약', 'pressure', '08:00'], ['당뇨약', 'diabetes', '08:00'], ['당뇨약', 'diabetes', '18:30']],
+    [['혈압약', 'pressure', '08:00'], ['고지혈증약', 'lipid', '21:00']],
+    [['아스피린', 'heart', '08:00'], ['혈압약', 'pressure', '08:00'], ['위장약', 'stomach', '12:30'], ['관절약', 'pain', '12:30'], ['수면제', 'mind', '22:00']],
+    [['당뇨약', 'diabetes', '07:30'], ['당뇨약', 'diabetes', '19:00']],
+  ];
+  const people = [], doses = [], days = [];
+  for (let n = 0; n < 10; n++) {
+    const who = `BG-SAMP${String(n + 1).padStart(2, '0')}`;
+    const length = n < 6 ? 34 : 18 + n;
+    const joined = new Date(today); joined.setDate(joined.getDate() - length + 1);
+    const kit = kits[n % kits.length];
+    const base = 0.62 + rand() * 0.2;
+    const outingOn = n % 3 !== 2;
+    const pre = { missedDays: 2 + Math.floor(rand() * 3), forget: 2 + Math.floor(rand() * 2), confidence: 2 + Math.floor(rand() * 2), at: joined.toISOString() };
+    const post = length > 28 ? {
+      missedDays: Math.max(0, pre.missedDays - 1 - Math.floor(rand() * 2)), forget: Math.max(0, pre.forget - 1), confidence: Math.min(5, pre.confidence + 1 + Math.floor(rand() * 2)),
+      easier: 3 + Math.floor(rand() * 3), satisfied: 3 + Math.floor(rand() * 3), keepUsing: pick(['yes', 'yes', 'yes', 'unsure', 'no']), familyCalm: pick([3, 4, 4, 5, null]), at: today.toISOString(),
+    } : null;
+    people.push({
+      participant: who, joinedOn: isoDay(joined), ageBand: pick(['65-69', '70-74', '70-74', '75-79', '80+']), sex: pick(['female', 'female', 'male']), district: pick(['해운대구', '부산진구', '동래구', '사하구']),
+      alone: rand() < 0.5, conditions: kit.some((m) => m[1] === 'diabetes') ? ['diabetes', 'bp'].slice(0, 1 + Math.floor(rand() * 2)) : ['bp', ...(rand() < 0.4 ? ['joint'] : [])],
+      phoneSkill: pick(['good', 'some', 'some', 'hard']), medicines: kit.map((m, i) => ({ id: i + 1, name: m[0], group: m[1], times: [m[2]] })), pre, post,
+      level: 1 + Math.floor(length / 7), appVersion: '0.2.3', os: 'android', updatedAt: new Date(today.getTime() + 9 * 3600000 - (n === 9 ? 3 * 86400000 : 0)).toISOString(),
+    });
+    for (let i = 0; i < length; i++) {
+      const d = new Date(joined); d.setDate(d.getDate() + i);
+      const day = isoDay(d);
+      const lift = Math.min(0.2, i * 0.008);
+      const out = outingOn ? rand() < 0.45 : null;
+      days.push([who, day, 1 + Math.floor(rand() * 5), Math.floor(rand() * 7), Math.floor(rand() * 4) * 10, null, null, null, null, null, 0, out]);
+      kit.forEach((m, k) => {
+        const roll = rand();
+        const chance = base + lift + (out ? 0.05 : 0);
+        const status = roll < chance ? 'taken' : roll < chance + 0.04 ? 'unsure' : 'missed';
+        const delay = status === 'taken' ? Math.round((rand() - 0.25) * (i < 7 ? 160 : 90)) : null;
+        const [h, mm] = m[2].split(':').map(Number);
+        const takenAt = delay == null ? null : (() => { const t = h * 60 + mm + delay; const c = ((t % 1440) + 1440) % 1440; return `${String(Math.floor(c / 60)).padStart(2, '0')}:${String(c % 60).padStart(2, '0')}`; })();
+        doses.push([who, day, m[2], k + 1, m[0], status, takenAt, delay, status === 'taken' ? pick(['call', 'call', 'call', 'alarm', 'app', 'voice']) : null, status === 'taken' && rand() < 0.4, m[1]]);
+      });
+    }
+  }
+  return { format: 'boogi-lab-v2', createdAt: new Date().toISOString(), people, doses, days };
+}
+
+$('connect').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const code = $('passcode').value.trim();
+  if (!code) { setStatus('운영자 암호를 적어 주세요.', true); return; }
+  loadLab(code);
+});
+$('labSample').addEventListener('click', () => {
+  lab = labSampleData();
+  labSample = true;
+  renderLab();
+  setStatus('예시 데이터를 보여 드려요. 실제 기록은 암호를 넣고 불러오기를 눌러 주세요.');
+});
+document.querySelectorAll('[data-csv]').forEach((b) => b.addEventListener('click', () => exportCsv(b.dataset.csv)));
+for (const [tab, panel] of [['tabLab', 'panelLab'], ['tabFiles', 'panelFiles']]) {
+  $(tab).addEventListener('click', () => {
+    for (const [t, p] of [['tabLab', 'panelLab'], ['tabFiles', 'panelFiles']]) {
+      $(t).setAttribute('aria-selected', String(t === tab));
+      $(p).hidden = p !== panel;
+    }
+  });
+}
 </script>
 </body>
 </html>
