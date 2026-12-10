@@ -1784,7 +1784,7 @@ void main() {
     await tester.pump(const Duration(seconds: 16));
     await tester.pumpAndSettle();
     expect(find.text('부기에게서 전화가 왔어요'), findsOneWidget);
-    await tap(tester, '전화가 번거로우면: 알림으로 받기');
+    await tap(tester, '전화가 번거로우면\n알림으로 받기');
     expect(find.text('복약 기록 확인'), findsOneWidget);
     expect((await prefs.read()).boogi.call, isFalse);
     await tap(tester, '먹었어요\n코인 10개');

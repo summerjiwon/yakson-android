@@ -229,7 +229,8 @@ class _BoogiCallScreenState extends State<BoogiCallScreen>
                         onPressed: () =>
                             Navigator.pop(context, CallAnswer.quiet),
                         child: Text(
-                          '전화가 번거로우면: 알림으로 받기',
+                          // Two lines, never broken inside a word.
+                          '전화가 번거로우면\n알림으로 받기',
                           textAlign: TextAlign.center,
                           style: type(18, c: YaksonColor.boogiText),
                         ),

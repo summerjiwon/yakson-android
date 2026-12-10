@@ -359,9 +359,12 @@ void main() {
 
     testWidgets('부기 call fits: ${size.label}', (tester) async {
       await seed(textSize: size.name);
-      await open(tester, const Size(320, 640), launch: CallLaunch.ringing);
-      await shot(tester, '${size.name}_320_13_call');
-      expect(find.text('받기'), findsWidgets);
+      for (final screen in const [Size(360, 780), Size(320, 640)]) {
+        await tester.pumpWidget(const SizedBox());
+        await open(tester, screen, launch: CallLaunch.ringing);
+        await shot(tester, '${size.name}_${screen.width.toInt()}_13_call');
+        expect(find.text('받기'), findsWidgets);
+      }
     });
   }
 }
