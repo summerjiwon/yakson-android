@@ -429,6 +429,16 @@ void main() {
       },
     );
 
+    // The phone's words are at their largest, so 부기 first asks which size
+    // reads best and suggests the largest the app has.
+    expect(find.text('글씨 크기를 골라 주세요'), findsOneWidget);
+    await tester.tap(find.text('이 크기로 할게요'));
+    await tester.pumpAndSettle();
+    expect(
+      MediaQuery.textScalerOf(tester.element(find.text('내 약통').first)),
+      const TextScaler.linear(1.3),
+    );
+
     final emergency = find.text('도와주세요\n119 전화');
     await tester.scrollUntilVisible(emergency.hitTestable(), 130);
     await tester.tap(emergency);
@@ -853,9 +863,9 @@ void main() {
     final prefs = YaksonPreferences();
     await open(tester);
     await tap(tester, '부기');
-    await reveal(tester, find.text('오늘 0/6컵'));
-    expect(find.text('오늘 0/6컵'), findsOneWidget);
-    expect(find.text('오늘 0/30분'), findsOneWidget);
+    await reveal(tester, seen('오늘 0/6컵', exact: true));
+    expect(seen('오늘 0/6컵', exact: true), findsOneWidget);
+    expect(seen('오늘 0/30분', exact: true), findsOneWidget);
 
     for (var cup = 0; cup < 6; cup++) {
       await tap(tester, '물 한 컵 마셨어요');
@@ -1284,6 +1294,8 @@ void main() {
     await oneMedicine();
     await YaksonPreferences().writeBoogi(const BoogiState(coins: 500));
     await open(tester, useCurrentView: true);
+    await tester.tap(find.text('이 크기로 할게요'));
+    await tester.pumpAndSettle();
     for (final tab in ['부기', '건강', '내 약통', '홈']) {
       await tester.tap(find.text(tab));
       await tester.pumpAndSettle();
@@ -1705,7 +1717,7 @@ void main() {
     final prefs = YaksonPreferences();
     await open(tester);
     await reveal(tester, find.text('오늘의 퀘스트'));
-    expect(find.text('앱을 열면 저절로 받아요'), findsOneWidget);
+    expect(seen('앱을 열면 저절로 받아요', exact: true), findsOneWidget);
     await tap(tester, '물 한 컵 마셨어요');
     await tap(tester, '10분 걸었어요');
     final saved = await prefs.read();

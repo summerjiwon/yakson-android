@@ -35,6 +35,7 @@ import 'report.dart';
 import 'senior.dart';
 import 'speech.dart';
 import 'stage.dart';
+import 'text_size_ui.dart';
 import 'tokens.dart';
 import 'voice.dart';
 import 'weather.dart';
@@ -101,46 +102,109 @@ class YaksonApp extends StatelessWidget {
   final Locate? locate;
 
   @override
-  Widget build(BuildContext context) => MaterialApp(
-    title: '부기야, 부탁해!',
-    debugShowCheckedModeBanner: false,
-    locale: const Locale('ko'),
-    supportedLocales: const [Locale('ko')],
-    localizationsDelegates: GlobalMaterialLocalizations.delegates,
-    theme: ThemeData(
-      colorScheme: ColorScheme.fromSeed(
-        seedColor: YaksonColor.brandStrong,
-        surface: YaksonColor.surface,
+  Widget build(BuildContext context) => _TextSizeHost(
+    child: MaterialApp(
+      title: '부기야, 부탁해!',
+      // The app's words are already large, so the phone's text size is
+      // followed only up to the largest of the three sizes the person can
+      // pick in settings; past that, words spill over one another.
+      builder: (context, child) {
+        final media = MediaQuery.of(context);
+        return MediaQuery(
+          data: media.copyWith(
+            textScaler: appTextScaler(
+              media.textScaler,
+              _TextSizeHost.chosenOf(context),
+            ),
+          ),
+          child: child!,
+        );
+      },
+      debugShowCheckedModeBanner: false,
+      locale: const Locale('ko'),
+      supportedLocales: const [Locale('ko')],
+      localizationsDelegates: GlobalMaterialLocalizations.delegates,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: YaksonColor.brandStrong,
+          surface: YaksonColor.surface,
+        ),
+        scaffoldBackgroundColor: YaksonColor.canvas,
+        // Narrow margins, so large words in dialogs keep whole on small phones.
+        dialogTheme: const DialogThemeData(
+          insetPadding: EdgeInsets.symmetric(horizontal: 14, vertical: 24),
+        ),
+        fontFamily: uiFont,
+        fontFamilyFallback: const [uiFontFallback],
+        textTheme: TextTheme(
+          bodyMedium: type(18),
+          bodyLarge: type(20),
+          labelLarge: type(18),
+        ),
+        inputDecorationTheme: const InputDecorationTheme(
+          border: OutlineInputBorder(),
+          constraints: BoxConstraints(minHeight: 56),
+        ),
       ),
-      scaffoldBackgroundColor: YaksonColor.canvas,
-      fontFamily: uiFont,
-      fontFamilyFallback: const [uiFontFallback],
-      textTheme: TextTheme(
-        bodyMedium: type(18),
-        bodyLarge: type(20),
-        labelLarge: type(18),
+      home: _Home(
+        now: now,
+        dial: dial,
+        speak: speak,
+        reminders: reminders,
+        listen: listen,
+        aiClient: aiClient,
+        pickImage: pickImage,
+        share: share,
+        rankingClient: rankingClient,
+        weatherClient: weatherClient,
+        careClient: careClient,
+        voiceNotes: voiceNotes,
+        locate: locate,
       ),
-      inputDecorationTheme: const InputDecorationTheme(
-        border: OutlineInputBorder(),
-        constraints: BoxConstraints(minHeight: 56),
-      ),
-    ),
-    home: _Home(
-      now: now,
-      dial: dial,
-      speak: speak,
-      reminders: reminders,
-      listen: listen,
-      aiClient: aiClient,
-      pickImage: pickImage,
-      share: share,
-      rankingClient: rankingClient,
-      weatherClient: weatherClient,
-      careClient: careClient,
-      voiceNotes: voiceNotes,
-      locate: locate,
     ),
   );
+}
+
+/// Holds the text size the person picked, above the whole app.
+class _TextSizeHost extends StatefulWidget {
+  const _TextSizeHost({required this.child});
+
+  final Widget child;
+
+  /// The picked size, rebuilding [context] when it changes.
+  static TextSize? chosenOf(BuildContext context) => context
+      .dependOnInheritedWidgetOfExactType<_TextSizeScope>()
+      ?.notifier
+      ?.value;
+
+  /// Applies [size] to the whole app.
+  static void choose(BuildContext context, TextSize? size) {
+    final notifier = context
+        .getInheritedWidgetOfExactType<_TextSizeScope>()
+        ?.notifier;
+    if (notifier != null) notifier.value = size;
+  }
+
+  @override
+  State<_TextSizeHost> createState() => _TextSizeHostState();
+}
+
+class _TextSizeHostState extends State<_TextSizeHost> {
+  final _chosen = ValueNotifier<TextSize?>(null);
+
+  @override
+  void dispose() {
+    _chosen.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      _TextSizeScope(notifier: _chosen, child: widget.child);
+}
+
+class _TextSizeScope extends InheritedNotifier<ValueNotifier<TextSize?>> {
+  const _TextSizeScope({required super.notifier, required super.child});
 }
 
 class _Home extends StatefulWidget {
@@ -975,6 +1039,7 @@ class _HomeState extends State<_Home> {
         _outing = saved.outing;
         _loaded = true;
       });
+      _TextSizeHost.choose(context, TextSize.byName(_settings.textSize));
       _seen.addAll(_due(widget.now()).map((dose) => dose.key));
       unawaited(_loadFamily());
       unawaited(_syncReminders());
@@ -986,6 +1051,7 @@ class _HomeState extends State<_Home> {
       unawaited(_checkOuting());
       switch (await _reminders.callLaunch()) {
         case CallLaunch.none:
+          await _askTextSize();
           _listenOnOpen();
         case final how:
           _openedByCall(how);
@@ -1166,7 +1232,8 @@ class _HomeState extends State<_Home> {
         if (medicine.active &&
             medicine.group == null &&
             guessGroup(medicine.name) == null &&
-            !_classifyTried.contains(medicine.name))
+            !_classifyTried.contains(medicine.name) &&
+            !_settings.askedKinds.contains(medicine.name))
           medicine.name,
     }.toList();
     if (names.isEmpty) return;
@@ -1177,6 +1244,17 @@ class _HomeState extends State<_Home> {
     } on Object {
       return;
     }
+    if (!mounted) return;
+    // Once answered, a name is not asked again every time the app opens, to
+    // keep within the free allowance. The kind can still be picked by hand.
+    final asked = [..._settings.askedKinds, ...names];
+    await _saveSettings(
+      _settings.copyWith(
+        askedKinds: asked.length > 200
+            ? asked.sublist(asked.length - 200)
+            : asked,
+      ),
+    );
     if (!mounted || found.isEmpty) return;
     await _saveBook(
       _book.withGroups({
@@ -1186,6 +1264,31 @@ class _HomeState extends State<_Home> {
               medicine.id: group,
       }),
     );
+  }
+
+  /// When the phone shows words larger than usual and no size was picked
+  /// yet, 부기 asks once which size reads best.
+  Future<void> _askTextSize() async {
+    if (!mounted || _settings.textSize.isNotEmpty || _dialogOpen) return;
+    final suggested = TextSize.nearest(_phoneText);
+    if (suggested == TextSize.normal) return;
+    _dialogOpen = true;
+    final TextSize? picked;
+    try {
+      picked = await askTextSize(context, suggested);
+    } finally {
+      _dialogOpen = false;
+    }
+    if (mounted && picked != null) await _pickTextSize(picked);
+  }
+
+  /// The phone's own text size, before the app's limit.
+  TextScaler get _phoneText =>
+      MediaQueryData.fromView(View.of(context)).textScaler;
+
+  Future<void> _pickTextSize(TextSize size) async {
+    _TextSizeHost.choose(context, size);
+    await _saveSettings(_settings.copyWith(textSize: size.name));
   }
 
   Future<bool> _saveBoogi(BoogiState boogi) =>
@@ -1617,18 +1720,20 @@ class _HomeState extends State<_Home> {
                 foreground: YaksonColor.warningText,
                 onPressed: () => Navigator.pop(context, _Answer.unsure),
               ),
+              // In the list, not pinned under it: with large words a pinned
+              // button sat over the half-scrolled one above and the two
+              // labels ran together.
+              const SizedBox(height: 8),
+              YaksonButton(
+                '아직 안 먹었어요',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.neutral,
+                foreground: YaksonColor.primary,
+                onPressed: () => Navigator.pop(context, _Answer.notYet),
+              ),
             ],
           ),
-          actions: [
-            YaksonButton(
-              '아직 안 먹었어요',
-              minHeight: 56,
-              size: 18,
-              background: YaksonColor.neutral,
-              foreground: YaksonColor.primary,
-              onPressed: () => Navigator.pop(context, _Answer.notYet),
-            ),
-          ],
         ),
       );
     } finally {
@@ -3341,6 +3446,10 @@ class _HomeState extends State<_Home> {
           ),
           body: SafeArea(
             child: _settingsList(
+              onTextSize: (size) async {
+                await _pickTextSize(size);
+                if (context.mounted) refresh(() {});
+              },
               onGuardian: () async {
                 await _editGuardian();
                 if (context.mounted) refresh(() {});
@@ -3436,6 +3545,7 @@ class _HomeState extends State<_Home> {
   );
 
   Widget _settingsList({
+    required ValueChanged<TextSize> onTextSize,
     required VoidCallback onGuardian,
     required VoidCallback onName,
     required ValueChanged<bool> onVoice,
@@ -3462,6 +3572,30 @@ class _HomeState extends State<_Home> {
         padding: const EdgeInsets.all(12),
         child: Text('설정', style: type(32, w: FontWeight.w800)),
       ),
+      CardSurface(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('글씨 크기', style: type(22, w: FontWeight.w800)),
+            const SizedBox(height: 6),
+            Text(
+              _settings.textSize.isEmpty
+                  ? '지금은 휴대폰 글씨 크기를 따라가요. 글씨가 겹쳐 보이면 '
+                        '한 단계 작게 골라 주세요.'
+                  : '글씨가 겹쳐 보이면 한 단계 작게 골라 주세요.',
+              style: type(18, c: YaksonColor.secondary, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            TextSizeChoices(
+              selected:
+                  TextSize.byName(_settings.textSize) ??
+                  TextSize.nearest(_phoneText),
+              onPick: onTextSize,
+            ),
+          ],
+        ),
+      ),
+      const SizedBox(height: 12),
       CardSurface(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3950,10 +4084,10 @@ class _HomeState extends State<_Home> {
     if (_recentEvent(now) case final BoogiLine line) return line;
     final due = _recordable(now);
     if (due.isNotEmpty) {
-      final names = due
-          .where((dose) => dose.due == due.first.due)
-          .map((dose) => dose.name)
-          .join(', ');
+      // Three or more medicines are told by kind, so the bubble stays short.
+      final names = _doseWords(
+        due.where((dose) => dose.due == due.first.due).toList(),
+      );
       return BoogiLine(
         BoogiArt.hello.asset,
         '$names 드실 시간이에요. 드시고 "약 먹었어요"를 눌러 주세요.',
@@ -4085,8 +4219,15 @@ class _HomeState extends State<_Home> {
         .toList();
     final guardian = _guardian;
     final homeLine = switch ((_homeLine(now, today, upcoming), _greeting)) {
+      // With medicine to take, only the coins are mentioned, so the
+      // medicine line stays big enough to read.
       (final line, final String hello) when _recentEvent(now) == null =>
-        BoogiLine(line.art, '$hello ${line.text}'),
+        BoogiLine(
+          line.art,
+          _recordable(now).isEmpty
+              ? '$hello ${line.text}'
+              : '출석 코인 ${Mission.attendance.coins}개를 드렸어요. ${line.text}',
+        ),
       (final line, _) => line,
     };
     final roomLine = _roomLine(now);

@@ -689,9 +689,15 @@ class _MissionRow extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(mission.label, style: type(19, w: FontWeight.w700)),
+                    Text(
+                      keepWords(mission.label),
+                      style: type(19, w: FontWeight.w700),
+                    ),
                     if (progress != null)
-                      Text(progress, style: type(17, c: YaksonColor.secondary)),
+                      Text(
+                        keepWords(progress),
+                        style: type(17, c: YaksonColor.secondary),
+                      ),
                   ],
                 ),
               ),

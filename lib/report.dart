@@ -32,6 +32,8 @@ class AppSettings {
     this.aiVoice = '',
     this.voicePack = true,
     this.aiAgreed = false,
+    this.textSize = '',
+    this.askedKinds = const [],
   });
 
   /// The family's own Google AI Studio (Gemini) API key, kept only on this
@@ -72,6 +74,14 @@ class AppSettings {
   /// The family agreed that, without a key of their own, photos and talk
   /// go through the 부기 server to Google's Gemini.
   final bool aiAgreed;
+
+  /// The size of the app's words the person picked (a [TextSize] name), or
+  /// empty to follow the phone up to the largest size.
+  final String textSize;
+
+  /// Medicine names 부기 AI was already asked about, so a name it could not
+  /// place is not asked again every time the app opens.
+  final List<String> askedKinds;
 
   /// 부기 tells today's weather in [district], read from Open-Meteo.
   final bool weather;
@@ -120,6 +130,8 @@ class AppSettings {
     String? aiVoice,
     bool? voicePack,
     bool? aiAgreed,
+    String? textSize,
+    List<String>? askedKinds,
   }) => AppSettings(
     aiKey: aiKey ?? this.aiKey,
     aiModel: aiModel ?? this.aiModel,
@@ -138,6 +150,8 @@ class AppSettings {
     aiVoice: aiVoice ?? this.aiVoice,
     voicePack: voicePack ?? this.voicePack,
     aiAgreed: aiAgreed ?? this.aiAgreed,
+    textSize: textSize ?? this.textSize,
+    askedKinds: askedKinds ?? this.askedKinds,
   );
 
   /// Gives the phone a participant code the first time it is needed.
@@ -172,6 +186,11 @@ class AppSettings {
       aiVoice: json['aiVoice'] as String? ?? '',
       voicePack: json['voicePack'] as bool? ?? true,
       aiAgreed: json['aiAgreed'] as bool? ?? false,
+      textSize: json['textSize'] as String? ?? '',
+      askedKinds: [
+        for (final name in json['askedKinds'] as List? ?? const [])
+          if (name is String) name,
+      ],
     );
   }
 
@@ -193,6 +212,8 @@ class AppSettings {
     'aiVoice': aiVoice,
     'voicePack': voicePack,
     'aiAgreed': aiAgreed,
+    'textSize': textSize,
+    'askedKinds': askedKinds,
   };
 }
 

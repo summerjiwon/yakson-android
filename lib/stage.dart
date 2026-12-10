@@ -853,7 +853,9 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                         children: [
                           ConstrainedBox(
                             constraints: BoxConstraints(
-                              maxHeight: box.maxHeight * .45,
+                              // Words before 부기: on a short screen the
+                              // bubble may take most of the room.
+                              maxHeight: box.maxHeight * .75,
                             ),
                             child: _bubble(),
                           ),
@@ -971,7 +973,9 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
         child: LayoutBuilder(
-          builder: (context, box) => box.maxWidth >= 340
+          // One row when the words fit at their size; two rows rather than
+          // shrinking the next medicine time into small print.
+          builder: (context, box) => box.maxWidth >= _hudWidth(context)
               ? Row(
                   children: [
                     Expanded(
@@ -995,6 +999,31 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
         ),
       ),
     );
+  }
+
+  /// How wide the top row needs to be for its words at full size.
+  double _hudWidth(BuildContext context) {
+    final scaler = MediaQuery.textScalerOf(context);
+    double width(String text, Color color) => (TextPainter(
+      text: TextSpan(
+        text: text,
+        style: type(16, w: FontWeight.w800, c: color),
+      ),
+      textDirection: TextDirection.ltr,
+      textScaler: scaler,
+      maxLines: 1,
+    )..layout()).width;
+    const pill = 12 * 2 + 4;
+    return width(widget.next ?? '오늘 약 보기', YaksonColor.primary) +
+        26 +
+        pill +
+        6 +
+        width('${widget.boogi.coins}', YaksonColor.boogiText) +
+        24 +
+        pill +
+        6 +
+        width('가족 화면', YaksonColor.brandStrong) +
+        pill;
   }
 
   /// The time and date, kept current, over the sky.
@@ -1126,7 +1155,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
       child: ConstrainedBox(
-        constraints: BoxConstraints(maxHeight: widget.height * .3),
+        constraints: BoxConstraints(maxHeight: widget.height * .36),
         child: MediaQuery.withClampedTextScaling(
           maxScaleFactor: 1.6,
           child: Semantics(
@@ -1180,10 +1209,13 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       // As tall as the room allows, but never wider than the stage, so
       // 부기 keeps the same size and place in every scene and on every
       // phone.
+      // Never taller than the room: with large words on a short phone the
+      // bubble takes the room first, and 부기 must not cover its words.
       _figure = math.max(
-        120,
+        40,
         math.min((box.maxHeight - _front) * .92, box.maxWidth * .95),
       );
+      final roomy = box.maxHeight - _front >= 56;
       final picture = _picture;
       final scale = _scale = picture.startsWith('dress/')
           ? _poseScale[_pose] ?? .82
@@ -1212,7 +1244,9 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
               bottom: _front,
               child: Transform.translate(
                 offset: Offset(_x, 0),
-                child: Center(child: _figureWidget(scale)),
+                child: Center(
+                  child: roomy ? _figureWidget(scale) : const SizedBox(),
+                ),
               ),
             ),
           ),

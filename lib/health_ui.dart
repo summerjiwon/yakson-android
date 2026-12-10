@@ -466,7 +466,7 @@ class DoseCalendar extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '약을 모두 먹은 날에는 웃는 부기가 나와요.',
+            keepWords('약을 모두 먹은 날에는 웃는 부기가 나와요.'),
             style: type(16, c: YaksonColor.secondary),
           ),
           const SizedBox(height: 12),

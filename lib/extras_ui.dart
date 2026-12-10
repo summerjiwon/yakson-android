@@ -135,10 +135,13 @@ class _BoogiCallScreenState extends State<BoogiCallScreen>
                 children: [
                   Column(
                     children: [
-                      Text(
-                        '부기에게서 전화가 왔어요',
-                        textAlign: TextAlign.center,
-                        style: type(20, c: YaksonColor.boogiText),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          '부기에게서 전화가 왔어요',
+                          maxLines: 1,
+                          style: type(20, c: YaksonColor.boogiText),
+                        ),
                       ),
                       const SizedBox(height: 4),
                       Text('부기', style: type(44, w: FontWeight.w800)),
@@ -148,17 +151,21 @@ class _BoogiCallScreenState extends State<BoogiCallScreen>
                     scale: Tween(begin: .94, end: 1.04).animate(
                       CurvedAnimation(parent: _pulse, curve: Curves.easeInOut),
                     ),
-                    child: boogiPicture(BoogiArt.hello.asset, 220),
+                    // Smaller on short screens, so the buttons stay in view.
+                    child: boogiPicture(
+                      BoogiArt.hello.asset,
+                      (box.maxHeight * .3).clamp(120, 220),
+                    ),
                   ),
                   Column(
                     children: [
                       Text(
-                        '${widget.name}, ${widget.time}',
+                        keepWords('${widget.name}, ${widget.time}'),
                         textAlign: TextAlign.center,
                         style: type(22, w: FontWeight.w800),
                       ),
                       Text(
-                        '${widget.medicines} 드실 시간이에요.',
+                        keepWords('${widget.medicines} 드실 시간이에요.'),
                         textAlign: TextAlign.center,
                         style: type(20, c: YaksonColor.secondary),
                       ),

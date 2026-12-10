@@ -34,6 +34,54 @@ abstract final class YaksonColor {
 const uiFont = 'KoddiUD OnGothic';
 const uiFontFallback = 'Inter';
 
+/// How big the app's words are.
+///
+/// The app's own sizes are already large for older eyes, so the phone's
+/// text size (often set to the largest) would make words spill over one
+/// another. The person picks one of these three instead, and before they
+/// pick, the phone's size is followed only up to [huge].
+enum TextSize {
+  normal(1.0, '보통'),
+  large(1.15, '크게'),
+  huge(1.3, '아주 크게');
+
+  const TextSize(this.factor, this.label);
+
+  final double factor;
+  final String label;
+
+  static TextSize? byName(String name) {
+    for (final size in values) {
+      if (size.name == name) return size;
+    }
+    return null;
+  }
+
+  /// How much bigger the phone shows words than usual.
+  static double phoneFactor(TextScaler phone) => phone.scale(18) / 18;
+
+  /// The size nearest to how the phone shows words.
+  static TextSize nearest(TextScaler phone) {
+    final factor = phoneFactor(phone);
+    if (factor >= (large.factor + huge.factor) / 2) return huge;
+    if (factor >= (normal.factor + large.factor) / 2) return large;
+    return normal;
+  }
+}
+
+/// The text scale the whole app uses: the [chosen] size, or else the
+/// [phone]'s own, kept between [TextSize.normal] and [TextSize.huge].
+///
+/// Always a plain (linear) scale: the date picker and other parts clamp it
+/// again, which a clamped scale cannot always take.
+TextScaler appTextScaler(TextScaler phone, TextSize? chosen) =>
+    TextScaler.linear(
+      chosen?.factor ??
+          TextSize.phoneFactor(
+            phone,
+          ).clamp(TextSize.normal.factor, TextSize.huge.factor),
+    );
+
 TextStyle type(
   double size, {
   FontWeight w = FontWeight.w500,
