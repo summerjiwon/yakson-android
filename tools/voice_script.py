@@ -165,30 +165,32 @@ def lines():
         stage = path.endswith('stage.dart')
         for call in CALL.finditer(src):
             args = span(src, call.end())
-            # On the stage, _say only fills the bubble unless asked to read.
-            aloud = not (stage and call.group(1) == '_say(' and 'aloud: true' not in args)
+            # Every line in 부기's bubble is read aloud unless told not to.
+            aloud = 'aloud: false' not in args
             for group in literal_groups(args):
                 if HANGUL.search(group):
                     found.append((where(src, call.start(), path), aloud, readable(group)))
         for match in LISTS.finditer(src):
             body = span(src, match.end(), '[', ']')
             for group in literal_groups(body):
-                found.append((f"{os.path.basename(path)} {match.group(1)}", False, readable(group)))
+                found.append((f"{os.path.basename(path)} {match.group(1)}", True, readable(group)))
         for match in BODIES.finditer(src):
             body = span(src, match.end(), '{', '}')
             name = re.search(r'(_idleLine|advice|report)', match.group(1)).group(1)
             for group in literal_groups(body):
                 if HANGUL.search(group):
-                    found.append((f"{os.path.basename(path)} {name}", not stage, readable(group)))
+                    found.append((f"{os.path.basename(path)} {name}", True, readable(group)))
         if path.endswith('health.dart'):
             for match in SYMPTOM.finditer(src):
                 found.append(('health.dart Symptom', True, readable(match.group(1))))
+    # A line read aloud anywhere is read aloud.
+    heard = {text for _, aloud, text in found if aloud}
     seen, rows = set(), []
-    for place, aloud, text in found:
+    for place, _, text in found:
         if text in seen or len(text) < 4:
             continue
         seen.add(text)
-        rows.append((place, aloud, text))
+        rows.append((place, text in heard, text))
     return rows
 
 

@@ -125,7 +125,6 @@ class BoogiStage extends StatefulWidget {
     required this.onVoice,
     required this.onToday,
     required this.onTab,
-    required this.onFamily,
     required this.onPet,
     required this.onFeed,
     required this.onCoins,
@@ -135,6 +134,7 @@ class BoogiStage extends StatefulWidget {
     this.onScene,
     this.listening = false,
     this.speak,
+    this.talking,
     this.weather,
     this.onWeather,
   });
@@ -154,7 +154,6 @@ class BoogiStage extends StatefulWidget {
   final VoidCallback onVoice;
   final VoidCallback onToday;
   final ValueChanged<int> onTab;
-  final VoidCallback onFamily;
 
   /// 부기 was petted: stroked, patted on the head or body, or hugged.
   final VoidCallback onPet;
@@ -164,7 +163,14 @@ class BoogiStage extends StatefulWidget {
 
   /// Feeds 부기; false when it cannot eat now.
   final bool Function() onFeed;
-  final ValueChanged<String>? speak;
+
+  /// Reads a line aloud. [repeat] is set for a line 부기 says again on its
+  /// own (the line it comes back to, a dose that is still due): that one is
+  /// not read again soon after it was.
+  final void Function(String text, {bool repeat})? speak;
+
+  /// Whether 부기 is talking now, so it does not start a new line over it.
+  final bool Function()? talking;
 
   /// Opens the camera to register medicines from a medicine bag or
   /// prescription. Shown as a big button while no medicine is registered.
@@ -384,7 +390,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     unawaited(_sky.repeat());
     _life = Timer.periodic(const Duration(milliseconds: 2500), (_) => _live());
     _gulls = Timer.periodic(const Duration(seconds: 7), (_) => _flyGull());
-    _say(_text);
+    _say(_text, repeat: true);
     Timer(const Duration(milliseconds: 900), () {
       if (mounted && !_reduce) unawaited(_wave());
     });
@@ -410,7 +416,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       _busy = false;
       _asleep = false;
       _pose = _poseFor(widget.line.art);
-      _say(widget.line.text);
+      _say(widget.line.text, repeat: true);
       if (widget.onRecord != null || _pose == 'hero' || _pose == 'love') {
         unawaited(_hop2(60, 600));
       }
@@ -444,8 +450,9 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
 
   String _asset(String pose) => 'assets/boogi/$pose.png';
 
-  /// Shows [text] in the bubble a letter at a time, bobbing while talking.
-  void _say(String text, {bool aloud = false}) {
+  /// Shows [text] in the bubble a letter at a time, bobbing while talking,
+  /// and reads it aloud: every word in the bubble is heard too.
+  void _say(String text, {bool aloud = true, bool repeat = false}) {
     _typing?.cancel();
     _back?.cancel();
     _lastTalk = DateTime.now();
@@ -453,7 +460,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       _text = text;
       _shown = _reduce ? text.length : 0;
     });
-    if (aloud) widget.speak?.call(text);
+    if (aloud) widget.speak?.call(text, repeat: repeat);
     if (!_reduce) {
       unawaited(_talk.repeat(reverse: true));
       _typing = Timer.periodic(const Duration(milliseconds: 55), (timer) {
@@ -469,10 +476,18 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     }
     if (text != widget.line.text) {
       // 부기 comes back to what matters, such as a dose that is due.
-      _back = Timer(const Duration(seconds: 9), () {
-        if (mounted) _say(widget.line.text);
-      });
+      _back = Timer(const Duration(seconds: 9), _comeBack);
     }
+  }
+
+  /// Back to what matters once 부기 has finished what it is saying.
+  void _comeBack() {
+    if (!mounted) return;
+    if (widget.talking?.call() ?? false) {
+      _back = Timer(const Duration(seconds: 2), _comeBack);
+      return;
+    }
+    _say(widget.line.text, repeat: true);
   }
 
   void _react(String pose, String? text, {int hold = 1800, bool aloud = true}) {
@@ -666,7 +681,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     }
     if (_taps.length >= 3 && zone == 'body') {
       _taps.clear();
-      _say('히히히, 간지러워요!', aloud: true);
+      _say('히히히, 간지러워요!');
       _burst('spark', at, count: 4);
       unawaited(_dance());
       return;
@@ -677,7 +692,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
         _burst('콩!', at.translate(0, -10));
         unawaited(_play(_squash));
       case 'feet':
-        _say('깡충! 오늘도 반가워요.', aloud: true);
+        _say('깡충! 오늘도 반가워요.');
         unawaited(_hop2(70, 650));
         unawaited(_wave());
       default:
@@ -749,7 +764,8 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   }
 
   void _live() {
-    if (!mounted || _busy) return;
+    // Nothing new starts while 부기 is still saying something.
+    if (!mounted || _busy || (widget.talking?.call() ?? false)) return;
     final quiet = DateTime.now().difference(_lastTouch);
     if (_asleep) {
       if (_random.nextBool()) _burst('Zzz', _head.translate(30, 0));
@@ -769,7 +785,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     }
     if (widget.onRecord != null) {
       // A dose is due: keep reminding instead of chatting.
-      _say(widget.line.text);
+      _say(widget.line.text, repeat: true);
       unawaited(_wave());
       return;
     }
@@ -867,8 +883,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
               bottom: false,
               child: Column(
                 children: [
-                  _hud(),
-                  _clock(phase, night),
+                  _top(night),
                   Expanded(
                     child: LayoutBuilder(
                       builder: (context, box) => Column(
@@ -936,185 +951,187 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     ),
   );
 
-  Widget _hud() {
-    final next = _pill(
-      label: widget.next == null ? '오늘 약 보기' : '${widget.next}. 오늘 약 보기',
-      onTap: widget.onToday,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.schedule_rounded,
-            size: 20,
-            color: YaksonColor.brandStrong,
-          ),
-          const SizedBox(width: 6),
-          Flexible(
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Text(
-                widget.next ?? '오늘 약 보기',
-                maxLines: 1,
-                style: type(16, w: FontWeight.w800),
-              ),
+  /// The top of the stage in one card: the time and date with the weather
+  /// and the coins beside them, and under them the next medicine, which
+  /// opens today's medicines.
+  Widget _top(bool night) {
+    final now = widget.now;
+    final ink = night ? Colors.white : YaksonColor.primary;
+    final soft = night ? const Color(0xD9FFFFFF) : YaksonColor.secondary;
+    final weather = widget.weather;
+    final date = '${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일';
+    Widget chip({
+      required String label,
+      required VoidCallback onTap,
+      required Color color,
+      required Widget child,
+    }) => Semantics(
+      button: true,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        color: color,
+        shape: const StadiumBorder(),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48, minWidth: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [child]),
             ),
           ),
-        ],
-      ),
-    );
-    final coins = _pill(
-      label: '코인 ${widget.boogi.coins}개. 오늘의 퀘스트와 순위',
-      onTap: widget.onCoins,
-      color: const Color(0xF2FFF7CC),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(
-            Icons.monetization_on_rounded,
-            size: 20,
-            color: Color(0xFFB08A00),
-          ),
-          const SizedBox(width: 4),
-          Text(
-            '${widget.boogi.coins}',
-            style: type(16, w: FontWeight.w800, c: YaksonColor.boogiText),
-          ),
-        ],
-      ),
-    );
-    final family = _pill(
-      label: '가족 화면',
-      onTap: widget.onFamily,
-      child: Text(
-        '가족 화면',
-        style: type(16, w: FontWeight.w800, c: YaksonColor.brandStrong),
-      ),
-    );
-    return MediaQuery.withClampedTextScaling(
-      maxScaleFactor: 1.3,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-        child: LayoutBuilder(
-          // One row when the words fit at their size; two rows rather than
-          // shrinking the next medicine time into small print.
-          builder: (context, box) => box.maxWidth >= _hudWidth(context)
-              ? Row(
-                  children: [
-                    Expanded(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: next,
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    coins,
-                    const SizedBox(width: 6),
-                    family,
-                  ],
-                )
-              : Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  alignment: WrapAlignment.spaceBetween,
-                  children: [next, coins, family],
-                ),
         ),
       ),
     );
-  }
-
-  /// How wide the top row needs to be for its words at full size.
-  double _hudWidth(BuildContext context) {
-    final scaler = MediaQuery.textScalerOf(context);
-    double width(String text, Color color) => (TextPainter(
-      text: TextSpan(
-        text: text,
-        style: type(16, w: FontWeight.w800, c: color),
-      ),
-      textDirection: TextDirection.ltr,
-      textScaler: scaler,
-      maxLines: 1,
-    )..layout()).width;
-    const pill = 12 * 2 + 4;
-    return width(widget.next ?? '오늘 약 보기', YaksonColor.primary) +
-        26 +
-        pill +
-        6 +
-        width('${widget.boogi.coins}', YaksonColor.boogiText) +
-        24 +
-        pill +
-        6 +
-        width('가족 화면', YaksonColor.brandStrong) +
-        pill;
-  }
-
-  /// The time and date, kept current, over the sky.
-  Widget _clock(SkyPhase phase, bool night) {
-    final now = widget.now;
-    final ink = night ? Colors.white : YaksonColor.primary;
-    final halo = night ? const Color(0xAA000000) : const Color(0xCCFFFFFF);
-    final shadows = [
-      for (final offset in const [
-        Offset(0, 1),
-        Offset(1, 0),
-        Offset(0, -1),
-        Offset(-1, 0),
-      ])
-        Shadow(color: halo, offset: offset, blurRadius: 3),
-    ];
-    final weather = widget.weather;
     return MediaQuery.withClampedTextScaling(
       maxScaleFactor: 1.3,
       child: Padding(
-        padding: EdgeInsets.fromLTRB(10, weather == null ? 6 : 2, 12, 0),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Expanded(
-              child: Semantics(
-                label:
-                    '지금 ${clockText(now)}, ${now.month}월 ${now.day}일 '
-                    '${_weekdays[now.weekday - 1]}요일',
-                excludeSemantics: true,
-                // A soft see-through card, so the time stays easy to read
-                // over a busy picture such as a steeple or a fountain.
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: night
-                          ? const Color(0x80000000)
-                          : const Color(0xC4FFFFFF),
-                      borderRadius: BorderRadius.circular(14),
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+        child: Material(
+          // See-through, so the scene still shows, yet the words stay easy
+          // to read over a busy picture such as a steeple or a fountain.
+          color: night ? const Color(0xB3121A24) : const Color(0xEBFFFFFF),
+          borderRadius: BorderRadius.circular(22),
+          elevation: 2,
+          shadowColor: const Color(0x33000000),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 8, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Semantics(
+                        label: '지금 ${clockText(now)}, $date',
+                        excludeSemantics: true,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                clockText(now),
+                                maxLines: 1,
+                                style: type(24, w: FontWeight.w800, c: ink),
+                              ),
+                            ),
+                            FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                date,
+                                maxLines: 1,
+                                style: type(15, w: FontWeight.w700, c: soft),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(8, 1, 10, 2),
+                    if (weather != null) ...[
+                      chip(
+                        label:
+                            '오늘 날씨 ${weather.kind.label}, '
+                            '${weather.temp.round()}도. 누르면 부기가 알려 줘요',
+                        onTap: () {
+                          _lastTouch = DateTime.now();
+                          widget.onWeather?.call();
+                        },
+                        color: night
+                            ? const Color(0x33FFFFFF)
+                            : const Color(0xFFF2F4F6),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _weatherIcon(weather.kind, night),
+                              size: 22,
+                              color: _weatherColor(weather.kind),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              weather.short,
+                              style: type(16, w: FontWeight.w800, c: ink),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    chip(
+                      label: '코인 ${widget.boogi.coins}개. 오늘의 퀘스트와 순위',
+                      onTap: widget.onCoins,
+                      color: const Color(0xFFFFF3BF),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
+                          const Icon(
+                            Icons.monetization_on_rounded,
+                            size: 22,
+                            color: Color(0xFFB08A00),
+                          ),
+                          const SizedBox(width: 4),
                           Text(
-                            clockText(now),
+                            '${widget.boogi.coins}',
                             style: type(
-                              24,
+                              16,
                               w: FontWeight.w800,
-                              c: ink,
-                            ).copyWith(shadows: shadows),
+                              c: YaksonColor.boogiText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(
+                height: 1,
+                thickness: 1,
+                indent: 16,
+                endIndent: 16,
+                color: night ? const Color(0x33FFFFFF) : YaksonColor.line,
+              ),
+              Semantics(
+                button: true,
+                label: widget.next == null
+                    ? '오늘 약 보기'
+                    : '${widget.next}. 오늘 약 보기',
+                excludeSemantics: true,
+                child: InkWell(
+                  onTap: widget.onToday,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 48),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 6, 10, 6),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.schedule_rounded,
+                            size: 22,
+                            color: night
+                                ? const Color(0xFF8FE3BC)
+                                : YaksonColor.brandStrong,
                           ),
                           const SizedBox(width: 8),
-                          Flexible(
+                          Expanded(
                             child: Text(
-                              '${now.month}월 ${now.day}일 '
-                              '${_weekdays[now.weekday - 1]}요일'
-                              '${weather == null ? ' · ${phase.label}' : ''}',
-                              maxLines: 1,
+                              widget.next ?? '오늘 약 보기',
+                              maxLines: 2,
                               overflow: TextOverflow.ellipsis,
-                              style: type(
-                                15,
-                                w: FontWeight.w700,
-                                c: ink,
-                              ).copyWith(shadows: shadows),
+                              style: type(17, w: FontWeight.w800, c: ink),
                             ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 26,
+                            color: soft,
                           ),
                         ],
                       ),
@@ -1122,30 +1139,8 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                   ),
                 ),
               ),
-            ),
-            if (weather != null)
-              _pill(
-                label:
-                    '오늘 날씨 ${weather.kind.label}, ${weather.temp.round()}도. '
-                    '누르면 부기가 알려 줘요',
-                onTap: () {
-                  _lastTouch = DateTime.now();
-                  widget.onWeather?.call();
-                },
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      _weatherIcon(weather.kind, night),
-                      size: 22,
-                      color: _weatherColor(weather.kind),
-                    ),
-                    const SizedBox(width: 4),
-                    Text(weather.short, style: type(16, w: FontWeight.w800)),
-                  ],
-                ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );

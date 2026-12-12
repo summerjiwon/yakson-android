@@ -104,6 +104,8 @@ final _spoken = <_Spoken>[
   _Spoken(RegExp(r'^약 \d+개를 등록했어요\. (시간이 되면 부기가 전화할게요\.)$'), (m) => [m[1]!]),
   // 045
   _Spoken(RegExp(r'^.+ 옷으로 갈아입었어요!$'), (_) => _fixed('옷으로 갈아입었어요!')),
+  // 073: the place is on the screen.
+  _Spoken(RegExp(r'^.+에 놀러 왔어요!$'), (_) => _fixed('놀러 왔어요!')),
   // 052
   _Spoken(RegExp(r'^(늦게까지 계시네요\. 부기가 옆에 있을게요\.) 다음 약은 .+$'), (m) => [m[1]!]),
   // 054
@@ -116,7 +118,15 @@ final _spoken = <_Spoken>[
   _Spoken(RegExp(r'^내일 .+ 가는 날이에요\..*$'), (_) => _fixed('내일 병원 가는 날이에요.')),
   // 058
   _Spoken(RegExp(r'^.+, (부기가 기억할게요\. 전날 저녁에 알려 드릴게요\.)$'), (m) => [m[1]!]),
-  // 093 to 096: the weather's numbers are on the screen.
+  // 093 to 096: the weather's numbers are on the screen. Asked about the
+  // weather, 부기 says its advice, or on an ordinary day a cheerful word.
+  _Spoken(
+    RegExp(
+      r'^오늘 [^,.]+, 지금 -?\d+도예요\. 낮 최고 -?\d+도, '
+      r'아침 최저 -?\d+도예요\.(?: (.+))?$',
+    ),
+    (m) => m[1] == null ? ['오늘도 부기랑 건강 챙겨요.'] : spokenCandidates(m[1]!),
+  ),
   _Spoken(
     RegExp(r'^(오늘 아주 더워요\.) 최고 -?\d+도예요\. (.+)$'),
     (m) => ['${m[1]} ${m[2]}'],
@@ -125,11 +135,14 @@ final _spoken = <_Spoken>[
     RegExp(r'^(오늘 많이 추워요\.) 아침 -?\d+도예요\. (.+)$'),
     (m) => ['${m[1]} ${m[2]}'],
   ),
-  _Spoken(RegExp(r'^오늘 비 올 확률이 \d+%예요\. (나가실 땐 우산 챙기세요\.)$'), (m) => [m[1]!]),
+  _Spoken(RegExp(r'^오늘 비 올 확률이 \d+%예요\. (.+)$'), (m) => [m[1]!]),
   _Spoken(
     RegExp(r'^(아침저녁으로 쌀쌀해요\.) 아침 -?\d+도, 낮 -?\d+도예요\. (.+)$'),
-    (m) => ['${m[1]} ${m[2]}'],
+    (m) => ['${m[1]} ${m[2]}', m[2]!],
   ),
+  // The water and walking records: the count is on the screen.
+  _Spoken(RegExp(r'^물 한 잔 기록했어요\. 오늘 \d+컵이에요\.$'), (_) => _fixed('정말 잘하셨어요.')),
+  _Spoken(RegExp(r'^잘하셨어요! 오늘 \d+분 걸었어요\.$'), (_) => _fixed('정말 잘하셨어요.')),
   // 109
   _Spoken(RegExp(r'^코인 \d+개예요\. (오늘의 퀘스트와 순위를 보여 드릴게요\.)$'), (m) => [m[1]!]),
   // 099 and 101

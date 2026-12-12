@@ -108,10 +108,11 @@ class Weather {
       return '오늘 많이 추워요. 아침 $low도예요. 따뜻하게 입고, 새벽 산책은 쉬어요.';
     }
     if (rainChance >= 60) {
-      return '오늘 비 올 확률이 $rainChance%예요. 나가실 땐 우산 챙기세요.';
+      return '오늘 비 올 확률이 $rainChance%예요. '
+          '나가실 땐 우산 챙기시고 미끄러지지 않게 조심하세요.';
     }
     if (high - low >= 10) {
-      return '아침저녁으로 쌀쌀해요. 아침 $low도, 낮 $high도예요. 겉옷 챙기세요.';
+      return '아침저녁으로 쌀쌀해요. 아침 $low도, 낮 $high도예요. 따뜻하게 입고 계세요.';
     }
     return null;
   }

@@ -67,7 +67,7 @@ void main() {
       );
       expect(
         weather(WeatherKind.clear, high: 18, low: 6).advice,
-        contains('겉옷'),
+        contains('따뜻하게 입고'),
       );
       expect(weather(WeatherKind.rain).short, '비 9°');
       expect(

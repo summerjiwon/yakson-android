@@ -1095,8 +1095,26 @@ class _HomeState extends State<_Home> {
     unawaited(_syncCare());
   }
 
-  Future<void> _speak(String text) async {
-    if (!_boogi.voice) return;
+  /// When each line was last read aloud.
+  final _saidAt = <String, DateTime>{};
+
+  /// The line on the stage that is shown without being read.
+  String? _quiet;
+
+  /// Reads [text] aloud. The stage shows a line the app has just said, so
+  /// a line is read once, not twice; one 부기 says again on its own
+  /// ([repeat]) waits a couple of minutes before it is read again.
+  Future<void> _speak(String text, {bool repeat = false}) async {
+    if (!_boogi.voice || text.trim().isEmpty) return;
+    if (repeat && text == _quiet) return;
+    final now = DateTime.now();
+    final last = _saidAt[text];
+    final gap = repeat
+        ? const Duration(minutes: 2)
+        : const Duration(seconds: 3);
+    if (last != null && now.difference(last) < gap) return;
+    _saidAt[text] = now;
+    if (_saidAt.length > 100) _saidAt.remove(_saidAt.keys.first);
     await _speakNow(text, _settings.voice);
   }
 
@@ -1107,6 +1125,11 @@ class _HomeState extends State<_Home> {
     // one decides when 부기 has stopped talking.
     final turn = ++_speakTurn;
     _speaking = true;
+    // 부기 does not listen to itself: "부기야" listening stops while it
+    // talks and starts again after.
+    if (_earListening && widget.listen == null) {
+      unawaited(_device?.stop().catchError((_) {}));
+    }
     try {
       unawaited(_noteDevice.stopPlaying().catchError((_) {}));
       final speak = widget.speak;
@@ -1124,6 +1147,9 @@ class _HomeState extends State<_Home> {
       _event = line;
       _eventAt = widget.now();
     });
+    // A line meant to stay quiet (such as "thinking") is not read by the
+    // stage either.
+    _quiet = aloud ? null : line.text;
     if (aloud) unawaited(_speak(line.text));
   }
 
@@ -1183,9 +1209,19 @@ class _HomeState extends State<_Home> {
     if (saved && mounted) await _load();
   }
 
+  /// A short notice at the bottom. On 부기's stage it floats above the big
+  /// button and the dock, so both can still be pressed while it shows.
   void _notice(String message) => ScaffoldMessenger.of(context)
     ..hideCurrentSnackBar()
-    ..showSnackBar(SnackBar(content: Text(message)));
+    ..showSnackBar(
+      SnackBar(
+        content: Text(message),
+        behavior: !_family && _tab == 0 ? SnackBarBehavior.floating : null,
+        margin: !_family && _tab == 0
+            ? const EdgeInsets.fromLTRB(16, 0, 16, 216)
+            : null,
+      ),
+    );
 
   /// The save running now. A new save waits for it instead of being
   /// dropped, so a quick second tap (or a dose answered while 부기 is being
@@ -1350,7 +1386,6 @@ class _HomeState extends State<_Home> {
         onToday: _openToday,
         onCoins: _openCoins,
         onTab: _openTab,
-        onFamily: () => setState(() => _family = true),
         onPet: () => unawaited(_care(_boogi.pet(widget.now()))),
         onFeed: () {
           final now = widget.now();
@@ -1358,7 +1393,10 @@ class _HomeState extends State<_Home> {
           unawaited(_care(_boogi.feed(now)));
           return true;
         },
-        speak: (text) => unawaited(_speak(text)),
+        speak: (text, {repeat = false}) =>
+            unawaited(_speak(text, repeat: repeat)),
+        // Nothing new starts while 부기 talks or listens for "부기야".
+        talking: () => _speaking || _earListening,
         onScan: _book.medicines.isEmpty ? _scan : null,
         onScene: (scene) =>
             unawaited(_saveBoogi(_boogi.copyWith(scene: scene))),
@@ -4428,7 +4466,12 @@ class _HomeState extends State<_Home> {
                       style: TextButton.styleFrom(
                         minimumSize: const Size(56, 56),
                       ),
-                      onPressed: () => setState(() => _family = !_family),
+                      // The senior's screen is 부기's stage, where every
+                      // day starts.
+                      onPressed: () => setState(() {
+                        if (_family) _tab = 0;
+                        _family = !_family;
+                      }),
                       child: Text(
                         _family ? '어르신 화면' : '가족 화면',
                         style: type(
