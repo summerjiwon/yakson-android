@@ -919,3 +919,236 @@ class _RankingPageState extends State<RankingPage> {
     ),
   );
 }
+
+/// What the coins on 부기's stage open: the coins, today's quests and where
+/// the person stands this week, on one page.
+class CoinPage extends StatefulWidget {
+  const CoinPage({
+    super.key,
+    required this.state,
+    required this.now,
+    required this.steps,
+    required this.me,
+    required this.load,
+    required this.onJoin,
+    required this.onRanking,
+    required this.onShop,
+  });
+
+  final BoogiState state;
+  final DateTime now;
+  final Map<Mission, MissionStep> steps;
+
+  /// This phone's participant code, when it takes part in the ranking.
+  final String? me;
+  final Future<List<RankRow>> Function(String period) load;
+  final VoidCallback onJoin;
+  final VoidCallback onRanking;
+  final VoidCallback onShop;
+
+  @override
+  State<CoinPage> createState() => _CoinPageState();
+}
+
+class _CoinPageState extends State<CoinPage> {
+  Future<List<RankRow>>? _rows;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() => _rows = widget.me == null ? null : widget.load('week');
+
+  @override
+  void didUpdateWidget(CoinPage old) {
+    super.didUpdateWidget(old);
+    if (old.me != widget.me) _load();
+  }
+
+  Widget _rank() {
+    final rows = _rows;
+    if (rows == null) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text('아직 순위에 참여하지 않았어요', style: type(20, w: FontWeight.w800)),
+          const SizedBox(height: 6),
+          Text(
+            '참여하면 다른 분들과 함께 순위를 볼 수 있어요. '
+            '이름과 전화번호는 올라가지 않아요.',
+            style: type(17, c: YaksonColor.secondary),
+          ),
+          const SizedBox(height: 12),
+          YaksonButton(
+            '순위에 참여하고 내 등수 보기',
+            minHeight: 56,
+            size: 18,
+            onPressed: widget.onJoin,
+          ),
+        ],
+      );
+    }
+    return FutureBuilder<List<RankRow>>(
+      future: rows,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return Row(
+            children: [
+              const SizedBox.square(
+                dimension: 28,
+                child: CircularProgressIndicator(strokeWidth: 3),
+              ),
+              const SizedBox(width: 12),
+              Expanded(child: Text('내 순위를 보고 있어요', style: type(19))),
+            ],
+          );
+        }
+        if (snapshot.hasError) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('순위를 잠시 불러오지 못했어요.', style: type(19, w: FontWeight.w700)),
+              const SizedBox(height: 8),
+              YaksonButton(
+                '다시 불러오기',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.surface,
+                foreground: YaksonColor.primary,
+                onPressed: () => setState(_load),
+              ),
+            ],
+          );
+        }
+        final all = snapshot.data ?? const <RankRow>[];
+        final mine = all.where((row) => row.participant == widget.me);
+        if (mine.isEmpty) {
+          return Text(
+            keepWords('이번 주에는 아직 점수가 없어요. 약을 먹고 퀘스트를 하면 순위에 올라요.'),
+            style: type(19, w: FontWeight.w700),
+          );
+        }
+        final me = mine.first;
+        return Semantics(
+          label: '이번 주 ${all.length}명 중 ${me.rank}등, ${me.points}점',
+          excludeSemantics: true,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text.rich(
+                TextSpan(
+                  children: [
+                    TextSpan(
+                      text: '${me.rank}',
+                      style: type(56, w: FontWeight.w800, height: 1.05),
+                    ),
+                    TextSpan(
+                      text: '등',
+                      style: type(28, w: FontWeight.w800),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                '이번 주 ${all.length}명 중 · ${me.points}점',
+                style: type(18, c: YaksonColor.secondary),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    return Scaffold(
+      appBar: AppBar(
+        automaticallyImplyLeading: false,
+        title: TextButton(
+          style: TextButton.styleFrom(minimumSize: const Size(56, 56)),
+          onPressed: () => Navigator.maybePop(context),
+          child: Text('뒤로', style: type(18, c: YaksonColor.brandStrong)),
+        ),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(12),
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(12),
+              child: Text('코인과 순위', style: type(32, w: FontWeight.w800)),
+            ),
+            CardSurface(
+              color: YaksonColor.boogiSubtle,
+              child: Row(
+                children: [
+                  boogiPicture(BoogiArt.proud.asset, 72),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            '코인 ${state.coins}개',
+                            style: type(30, w: FontWeight.w800),
+                          ),
+                        ),
+                        Text(
+                          keepWords('Lv.${state.level} ${state.title}'),
+                          style: type(
+                            18,
+                            w: FontWeight.w700,
+                            c: YaksonColor.boogiText,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            CardSurface(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text('이번 주 내 순위', style: type(22, w: FontWeight.w800)),
+                  const SizedBox(height: 12),
+                  _rank(),
+                  const SizedBox(height: 12),
+                  YaksonButton(
+                    '전체 순위 보기',
+                    minHeight: 56,
+                    size: 18,
+                    background: YaksonColor.surface,
+                    foreground: YaksonColor.primary,
+                    onPressed: widget.onRanking,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            QuestCard(state: state, now: widget.now, steps: widget.steps),
+            const SizedBox(height: 12),
+            YaksonButton(
+              '부기 옷 가게',
+              subtitle: '코인으로 부기 옷을 사요',
+              minHeight: 64,
+              size: 19,
+              background: YaksonColor.surface,
+              foreground: YaksonColor.primary,
+              onPressed: widget.onShop,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

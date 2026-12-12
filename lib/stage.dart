@@ -128,6 +128,7 @@ class BoogiStage extends StatefulWidget {
     required this.onFamily,
     required this.onPet,
     required this.onFeed,
+    required this.onCoins,
     this.next,
     this.onRecord,
     this.onScan,
@@ -154,7 +155,12 @@ class BoogiStage extends StatefulWidget {
   final VoidCallback onToday;
   final ValueChanged<int> onTab;
   final VoidCallback onFamily;
+
+  /// 부기 was petted: stroked, patted on the head or body, or hugged.
   final VoidCallback onPet;
+
+  /// The coins were tapped: today's quests and the ranking.
+  final VoidCallback onCoins;
 
   /// Feeds 부기; false when it cannot eat now.
   final bool Function() onFeed;
@@ -622,6 +628,20 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     return true;
   }
 
+  DateTime? _pattedAt;
+
+  /// Counts a touch as petting, at most once every few seconds, so a
+  /// pat on the head ticks off today's petting quest like a stroke does.
+  void _pat() {
+    final now = DateTime.now();
+    if (_pattedAt case final DateTime last
+        when now.difference(last).inSeconds < 3) {
+      return;
+    }
+    _pattedAt = now;
+    widget.onPet();
+  }
+
   void _onTap(TapUpDetails details, Offset at) {
     if (_touched()) return;
     final y = (details.localPosition.dy - _roomAbove) / _figure;
@@ -630,6 +650,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
         : y > .84
         ? 'feet'
         : 'body';
+    if (zone != 'feet') _pat();
     final now = DateTime.now();
     _taps
       ..removeWhere((tap) => now.difference(tap).inMilliseconds > 900)
@@ -667,6 +688,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
 
   void _onHug(Offset at) {
     if (_touched()) return;
+    _pat();
     _react('love', '꼭 안아 주셨네요. 따뜻해요!', hold: 2400);
     _burst('heart', at.translate(0, -40), count: 6);
     unawaited(_play(_squash, ms: 700));
@@ -676,14 +698,14 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     _rub += details.delta.dx.abs();
     final tilt = details.delta.dx > 0 ? 5.0 : -5.0;
     if (tilt != _tilt) setState(() => _tilt = tilt);
-    if (_rub < 200) return;
+    if (_rub < 120) return;
     _rub = 0;
     _burst('heart', at);
     if (_pose != 'love') {
       _react('love', '아이 좋아라. 더 쓰다듬어 주세요!', hold: 2000);
       if (!_petted) {
         _petted = true;
-        widget.onPet();
+        _pat();
       }
     }
   }
@@ -941,8 +963,8 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       ),
     );
     final coins = _pill(
-      label: '코인 ${widget.boogi.coins}개. 부기 키우기',
-      onTap: () => widget.onTab(1),
+      label: '코인 ${widget.boogi.coins}개. 오늘의 퀘스트와 순위',
+      onTap: widget.onCoins,
       color: const Color(0xF2FFF7CC),
       child: Row(
         mainAxisSize: MainAxisSize.min,

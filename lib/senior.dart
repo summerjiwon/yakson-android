@@ -4,7 +4,6 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
 import 'boogi.dart';
-import 'boogi_ui.dart';
 import 'dose.dart';
 import 'family_ui.dart';
 import 'health.dart';
@@ -14,11 +13,12 @@ import 'tokens.dart';
 
 const _weekdays = ['월', '화', '수', '목', '금', '토', '일'];
 
+/// 오늘 약: the medicines for today, opened from 부기's stage. 부기 stays on
+/// the first screen, so this page only lists, records and helps.
 class SeniorHome extends StatelessWidget {
   const SeniorHome({
     super.key,
     required this.now,
-    required this.name,
     required this.today,
     required this.upcoming,
     required this.hasMedicine,
@@ -27,47 +27,27 @@ class SeniorHome extends StatelessWidget {
     required this.onGuardian,
     required this.onEmergency,
     required this.onRecord,
-    required this.boogi,
-    required this.line,
-    this.onVoice,
     this.refills = const [],
     this.groupOf = guessDoseGroup,
-    this.quests,
-    this.stage,
-    this.controller,
-    this.onScan,
   });
 
   final DateTime now;
-  final String name;
   final List<Dose> today;
   final List<Dose> upcoming;
   final bool hasMedicine;
   final String guardianLabel;
+
+  /// Registers medicines, from a photo of a medicine bag or prescription.
   final VoidCallback onAdd;
   final VoidCallback onGuardian;
   final VoidCallback onEmergency;
   final ValueChanged<List<Dose>> onRecord;
-  final BoogiState boogi;
-  final BoogiLine line;
-  final VoidCallback? onVoice;
 
   /// Medicines running out in three days or less.
   final List<Medicine> refills;
 
   /// What each dose's medicine is for, to show doses in groups.
   final MedicineGroup Function(Dose dose) groupOf;
-
-  /// Today's quests, shown under today's medicines and the help buttons.
-  final Widget? quests;
-
-  /// 부기's stage, shown above the list. 부기 talks there and records the
-  /// doses that are due, so the list leaves those out.
-  final Widget? stage;
-  final ScrollController? controller;
-
-  /// Registers medicines from a photo of a medicine bag or prescription.
-  final VoidCallback? onScan;
 
   @override
   Widget build(BuildContext context) {
@@ -76,52 +56,37 @@ class SeniorHome extends StatelessWidget {
         ? const <Dose>[]
         : upcoming.where((dose) => dose.due == next.due).toList();
     final recordable = group.where((dose) => dose.canRecord(now)).toList();
-    final title = '$name, ${now.hour < 12 ? '좋은 아침이에요' : '안녕하세요'}';
-    final children = <Widget>[
-      Padding(
-        padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-        child: Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 8,
-          runSpacing: 4,
-          children: [
-            Text(
-              '${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일',
-              style: type(18, c: YaksonColor.secondary),
-            ),
-            CoinChip(state: boogi),
-          ],
-        ),
-      ),
-      if (stage == null)
-        BoogiSays(line: line, title: title, onVoice: onVoice)
-      else
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
         Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 12),
-          child: Text(title, style: type(24, w: FontWeight.w800)),
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+          child: Text(
+            '${now.month}월 ${now.day}일 ${_weekdays[now.weekday - 1]}요일',
+            style: type(18, c: YaksonColor.secondary),
+          ),
         ),
-      const SizedBox(height: 12),
-      if (refills.isNotEmpty) ...[
-        RefillCard(medicines: refills, now: now),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: Text('오늘 약', style: type(32, w: FontWeight.w800)),
+        ),
+        if (refills.isNotEmpty) ...[
+          RefillCard(medicines: refills, now: now),
+          const SizedBox(height: 12),
+        ],
+        _NextCard(
+          now: now,
+          doses: group,
+          hasMedicine: hasMedicine,
+          action: next == null
+              ? onAdd
+              : recordable.isEmpty
+              ? null
+              : () => onRecord(recordable),
+          groupOf: groupOf,
+        ),
         const SizedBox(height: 12),
-      ],
-      _NextCard(
-        now: now,
-        doses: group,
-        hasMedicine: hasMedicine,
-        action: next == null
-            ? onAdd
-            : recordable.isEmpty
-            ? null
-            : () => onRecord(recordable),
-        showButton: stage == null || next == null,
-        groupOf: groupOf,
-      ),
-      const SizedBox(height: 12),
-      CardSurface(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 182),
+        CardSurface(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -156,78 +121,41 @@ class SeniorHome extends StatelessWidget {
             ],
           ),
         ),
-      ),
-      if (onScan case final VoidCallback scan) ...[
         const SizedBox(height: 12),
-        YaksonButton(
-          '약 봉지·처방전 찍어서 등록',
-          subtitle: '부기 AI가 약 이름과 먹는 시간을 읽어요',
-          minHeight: 64,
-          size: 19,
-          background: YaksonColor.boogiSubtle,
-          foreground: YaksonColor.boogiText,
-          onPressed: scan,
+        LayoutBuilder(
+          builder: (context, limits) {
+            final stacked =
+                MediaQuery.textScalerOf(context).scale(22) >
+                limits.maxWidth / 13;
+            final call = YaksonButton(
+              guardianLabel,
+              onPressed: onGuardian,
+              background: YaksonColor.surface,
+              foreground: YaksonColor.primary,
+            );
+            final help = YaksonButton(
+              '도와주세요',
+              subtitle: '119 전화',
+              onPressed: onEmergency,
+              background: YaksonColor.dangerSubtle,
+              foreground: YaksonColor.dangerText,
+            );
+            return stacked
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [call, const SizedBox(height: 12), help],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: call),
+                      const SizedBox(width: 12),
+                      Expanded(child: help),
+                    ],
+                  );
+          },
         ),
       ],
-      const SizedBox(height: 12),
-      LayoutBuilder(
-        builder: (context, limits) {
-          final stacked =
-              MediaQuery.textScalerOf(context).scale(22) > limits.maxWidth / 13;
-          final call = YaksonButton(
-            guardianLabel,
-            onPressed: onGuardian,
-            background: YaksonColor.surface,
-            foreground: YaksonColor.primary,
-          );
-          final help = YaksonButton(
-            '도와주세요',
-            subtitle: '119 전화',
-            onPressed: onEmergency,
-            background: YaksonColor.dangerSubtle,
-            foreground: YaksonColor.dangerText,
-          );
-          return stacked
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [call, const SizedBox(height: 12), help],
-                )
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: call),
-                    const SizedBox(width: 12),
-                    Expanded(child: help),
-                  ],
-                );
-        },
-      ),
-      // Below the medicines and the help buttons, which matter more.
-      if (quests case final Widget quests) ...[
-        const SizedBox(height: 12),
-        quests,
-      ],
-    ];
-    const padding = EdgeInsets.all(12);
-    final header = stage;
-    if (header == null) {
-      return ListView(padding: padding, children: children);
-    }
-    return SingleChildScrollView(
-      controller: controller,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          header,
-          Padding(
-            padding: padding,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: children,
-            ),
-          ),
-        ],
-      ),
     );
   }
 }
@@ -238,7 +166,6 @@ class _NextCard extends StatelessWidget {
     required this.doses,
     required this.hasMedicine,
     required this.action,
-    this.showButton = true,
     this.groupOf = guessDoseGroup,
   });
 
@@ -247,9 +174,6 @@ class _NextCard extends StatelessWidget {
   final MedicineGroup Function(Dose dose) groupOf;
   final bool hasMedicine;
   final VoidCallback? action;
-
-  /// False when 부기's stage shows the button instead.
-  final bool showButton;
 
   @override
   Widget build(BuildContext context) {
@@ -321,7 +245,7 @@ class _NextCard extends StatelessWidget {
             ],
           ),
         ),
-        if (action != null && showButton)
+        if (action != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
             child: DecoratedBox(
@@ -706,6 +630,7 @@ class MedicineList extends StatelessWidget {
     required this.onEdit,
     required this.onStop,
     required this.onSettings,
+    this.caution,
     this.extra = const [],
     this.photos = const {},
   });
@@ -714,123 +639,158 @@ class MedicineList extends StatelessWidget {
 
   /// Photos by medicine id.
   final Map<int, Uint8List> photos;
+
+  /// Registers medicines from a photo of a prescription or medicine bag.
   final VoidCallback onAdd;
   final ValueChanged<Medicine> onEdit;
   final ValueChanged<Medicine> onStop;
   final VoidCallback onSettings;
 
-  /// More cards under the register button, such as photo reading.
+  /// 함께 먹는 약 확인, right under the register button.
+  final Widget? caution;
+
+  /// More cards under the medicines, such as hospital visits.
   final List<Widget> extra;
 
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(12),
-    children: [
-      Padding(
-        padding: const EdgeInsets.all(12),
-        child: Text('내 약', style: type(32, w: FontWeight.w800)),
-      ),
-      YaksonButton('약 등록하기', onPressed: onAdd),
-      const SizedBox(height: 12),
-      for (final card in extra) ...[card, const SizedBox(height: 12)],
-      YaksonButton(
-        '설정',
-        onPressed: onSettings,
-        minHeight: 56,
-        size: 18,
-        background: YaksonColor.surface,
-        foreground: YaksonColor.primary,
-      ),
-      const SizedBox(height: 12),
-      if (medicines.isEmpty)
-        CardSurface(child: Text('등록한 약이 없어요.', style: type(20))),
-      if (medicines.where((medicine) => medicine.active).length > 1) ...[
-        CardSurface(
-          color: YaksonColor.brandSubtle,
-          child: Text(
-            groupSummary(
-              groupBy<Medicine>(
-                medicines.where((medicine) => medicine.active),
-                (Medicine medicine) => medicine.kind,
-              ),
-            ),
-            style: type(19, w: FontWeight.w800, c: YaksonColor.brandStrong),
-          ),
-        ),
-        const SizedBox(height: 12),
-      ],
-      for (final (title, list) in [
-        for (final (group, list) in groupBy(
-          medicines.where((medicine) => medicine.active),
-          (Medicine medicine) => medicine.kind,
-        ))
-          ('${group.label} ${list.length}개', list),
-        if (medicines.where((medicine) => !medicine.active).toList()
-            case final List<Medicine> stopped when stopped.isNotEmpty)
-          ('일정 중지한 약 ${stopped.length}개', stopped),
-      ]) ...[
+  Widget build(BuildContext context) {
+    final active = medicines.where((medicine) => medicine.active).toList();
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
-          child: Semantics(
-            header: true,
-            child: Text(title, style: type(22, w: FontWeight.w800)),
-          ),
+          padding: const EdgeInsets.all(12),
+          child: Text('내 약', style: type(32, w: FontWeight.w800)),
         ),
-        for (final medicine in list) ...[
+        if (active.isNotEmpty) ...[
           CardSurface(
+            color: YaksonColor.brandSubtle,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (photos[medicine.id] case final Uint8List photo) ...[
-                  MedicinePhoto(photo, name: medicine.name, height: 140),
-                  const SizedBox(height: 10),
-                ],
-                Text(medicine.name, style: type(24, w: FontWeight.w800)),
-                const SizedBox(height: 6),
                 Text(
-                  medicine.active
-                      ? medicine.schedules
-                            .map((schedule) => timeText(schedule.minute))
-                            .join(' · ')
-                      : '일정 중지됨',
-                  style: type(18, c: YaksonColor.secondary),
+                  '지금 먹는 약 ${active.length}개',
+                  style: type(24, w: FontWeight.w800),
                 ),
-                if (medicine.refill case final DateTime refill)
-                  Text(
-                    '약 떨어지는 날 ${refill.month}월 ${refill.day}일',
-                    style: type(18, c: YaksonColor.secondary),
+                const SizedBox(height: 4),
+                Text(
+                  keepWords(
+                    groupSummary(
+                      groupBy<Medicine>(
+                        active,
+                        (Medicine medicine) => medicine.kind,
+                      ),
+                    ),
                   ),
-                if (medicine.note.isNotEmpty)
-                  Text(medicine.note, style: type(18)),
-                const SizedBox(height: 12),
-                YaksonButton(
-                  medicine.active ? '약 정보 수정' : '수정하고 일정 시작',
-                  minHeight: 56,
-                  size: 18,
-                  background: YaksonColor.neutral,
-                  foreground: YaksonColor.primary,
-                  onPressed: () => onEdit(medicine),
+                  style: type(
+                    19,
+                    w: FontWeight.w800,
+                    c: YaksonColor.brandStrong,
+                  ),
                 ),
-                if (medicine.active) ...[
-                  const SizedBox(height: 8),
-                  YaksonButton(
-                    '일정 중지',
-                    minHeight: 56,
-                    size: 18,
-                    background: YaksonColor.surface,
-                    foreground: YaksonColor.dangerText,
-                    onPressed: () => onStop(medicine),
-                  ),
-                ],
               ],
             ),
           ),
-
           const SizedBox(height: 12),
         ],
+        YaksonButton(
+          '처방전 사진으로 등록',
+          subtitle: '약 봉지나 처방전을 찍으면 부기 AI가 읽어요',
+          minHeight: 72,
+          size: 21,
+          background: YaksonColor.boogiSubtle,
+          foreground: YaksonColor.boogiText,
+          onPressed: onAdd,
+        ),
+        const SizedBox(height: 12),
+        if (caution case final Widget caution) ...[
+          caution,
+          const SizedBox(height: 12),
+        ],
+        if (medicines.isEmpty)
+          CardSurface(child: Text('등록한 약이 없어요.', style: type(20))),
+        for (final (title, list) in [
+          for (final (group, list) in groupBy(
+            medicines.where((medicine) => medicine.active),
+            (Medicine medicine) => medicine.kind,
+          ))
+            ('${group.label} ${list.length}개', list),
+          if (medicines.where((medicine) => !medicine.active).toList()
+              case final List<Medicine> stopped when stopped.isNotEmpty)
+            ('일정 중지한 약 ${stopped.length}개', stopped),
+        ]) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            child: Semantics(
+              header: true,
+              child: Text(title, style: type(22, w: FontWeight.w800)),
+            ),
+          ),
+          for (final medicine in list) ...[
+            CardSurface(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (photos[medicine.id] case final Uint8List photo) ...[
+                    MedicinePhoto(photo, name: medicine.name, height: 140),
+                    const SizedBox(height: 10),
+                  ],
+                  Text(medicine.name, style: type(24, w: FontWeight.w800)),
+                  const SizedBox(height: 6),
+                  Text(
+                    medicine.active
+                        ? medicine.schedules
+                              .map((schedule) => timeText(schedule.minute))
+                              .join(' · ')
+                        : '일정 중지됨',
+                    style: type(18, c: YaksonColor.secondary),
+                  ),
+                  if (medicine.refill case final DateTime refill)
+                    Text(
+                      '약 떨어지는 날 ${refill.month}월 ${refill.day}일',
+                      style: type(18, c: YaksonColor.secondary),
+                    ),
+                  if (medicine.note.isNotEmpty)
+                    Text(medicine.note, style: type(18)),
+                  const SizedBox(height: 12),
+                  YaksonButton(
+                    medicine.active ? '약 정보 수정' : '수정하고 일정 시작',
+                    minHeight: 56,
+                    size: 18,
+                    background: YaksonColor.neutral,
+                    foreground: YaksonColor.primary,
+                    onPressed: () => onEdit(medicine),
+                  ),
+                  if (medicine.active) ...[
+                    const SizedBox(height: 8),
+                    YaksonButton(
+                      '일정 중지',
+                      minHeight: 56,
+                      size: 18,
+                      background: YaksonColor.surface,
+                      foreground: YaksonColor.dangerText,
+                      onPressed: () => onStop(medicine),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 12),
+          ],
+        ],
+        for (final card in extra) ...[card, const SizedBox(height: 12)],
+        YaksonButton(
+          '설정',
+          onPressed: onSettings,
+          minHeight: 56,
+          size: 18,
+          background: YaksonColor.surface,
+          foreground: YaksonColor.primary,
+        ),
       ],
-    ],
-  );
+    );
+  }
 }
 
 class FamilyPage extends StatelessWidget {

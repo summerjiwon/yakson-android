@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'boogi.dart';
-import 'boogi_3d.dart';
 import 'tokens.dart';
 
 Widget boogiPicture(String asset, double height, {String? label}) =>
@@ -21,100 +20,6 @@ class BoogiLine {
 
   final String art;
   final String text;
-}
-
-/// The move 3D 부기 makes for what it is saying.
-BoogiMove moveFor(String art) {
-  var file = art.split('/').last.replaceAll('.png', '');
-  // Dressed pictures are named outfit_pose, like hanbok_cheer.
-  if (art.contains('/dress/')) file = file.substring(file.indexOf('_') + 1);
-  return switch (file) {
-    'hello' => BoogiMove.wave,
-    'proud' || 'face_happy' => BoogiMove.dance,
-    'cheer' || 'hero' => BoogiMove.cheer,
-    'love' || 'good' || 'face_wink' => BoogiMove.wink,
-    'confused' ||
-    'teacher' ||
-    'tired' ||
-    'dizzy' ||
-    'face_sad' ||
-    'face_surprised' => BoogiMove.think,
-    _ => BoogiMove.idle,
-  };
-}
-
-/// 3D 부기 in its outfit: moves with what it says and when touched, and
-/// turns when dragged sideways or when "한 바퀴 돌기" is pressed.
-class Boogi3D extends StatefulWidget {
-  const Boogi3D({
-    super.key,
-    required this.outfit,
-    this.move = BoogiMove.idle,
-    this.height = 260,
-  });
-
-  /// An outfit id from [outfits].
-  final String outfit;
-  final BoogiMove move;
-  final double height;
-
-  @override
-  State<Boogi3D> createState() => _Boogi3DState();
-}
-
-class _Boogi3DState extends State<Boogi3D> {
-  final _model = GlobalKey<BoogiModelViewState>();
-
-  void _play(BoogiMove move) => _model.currentState?.play(move);
-
-  @override
-  Widget build(BuildContext context) {
-    final outfit = outfitById(widget.outfit);
-    final button = TextButton.styleFrom(minimumSize: const Size(48, 48));
-    final words = type(17, w: FontWeight.w700, c: YaksonColor.brandStrong);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Semantics(
-          label: outfit.id == 'base' ? '3D 부기' : '${outfit.name} 옷을 입은 3D 부기',
-          hint: '누르면 움직이고, 옆으로 밀면 돌아요',
-          image: true,
-          child: Center(
-            child: BoogiModelView(
-              key: _model,
-              outfit: outfit.id,
-              move: widget.move,
-              height: widget.height,
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Text(
-          '누르면 움직이고, 옆으로 밀면 돌아요',
-          style: type(16, c: YaksonColor.secondary),
-          textAlign: TextAlign.center,
-        ),
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: 8,
-          children: [
-            TextButton.icon(
-              style: button,
-              onPressed: () => _play(BoogiMove.spin),
-              icon: const Icon(Icons.threesixty),
-              label: Text('한 바퀴 돌기', style: words),
-            ),
-            TextButton.icon(
-              style: button,
-              onPressed: () => _play(BoogiMove.dance),
-              icon: const Icon(Icons.music_note),
-              label: Text('춤 보기', style: words),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
 }
 
 /// Lets 부기 bob gently, unless the phone asks for less motion.
@@ -283,22 +188,15 @@ class BoogiRoom extends StatelessWidget {
     required this.now,
     required this.state,
     required this.line,
-    required this.onPet,
-    required this.onFeed,
     required this.onTalk,
-    required this.onAttend,
     required this.onShop,
     this.onVoice,
     this.onRanking,
-    this.onView,
     this.steps = const {},
   });
 
   /// How far each mission has got today, and a button that does it.
   final Map<Mission, MissionStep> steps;
-
-  /// Switches between 3D 부기 and the drawn 부기, both in its outfit.
-  final ValueChanged<bool>? onView;
 
   final DateTime now;
   final BoogiState state;
@@ -306,17 +204,13 @@ class BoogiRoom extends StatelessWidget {
   /// Opens the online ranking.
   final VoidCallback? onRanking;
   final BoogiLine line;
-  final VoidCallback onPet;
-  final VoidCallback onFeed;
   final VoidCallback onTalk;
-  final VoidCallback onAttend;
   final VoidCallback onShop;
   final VoidCallback? onVoice;
 
   @override
   Widget build(BuildContext context) {
     final today = state.on(now);
-    final attended = today.claimed.contains(Mission.attendance);
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -337,51 +231,15 @@ class BoogiRoom extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (onView case final onView?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Row(
-                    children: [
-                      for (final (three, label) in [
-                        (true, '3D 부기'),
-                        (false, '그림 부기'),
-                      ]) ...[
-                        if (!three) const SizedBox(width: 8),
-                        Expanded(
-                          child: Semantics(
-                            selected: state.view3d == three,
-                            child: YaksonButton(
-                              label,
-                              minHeight: 48,
-                              size: 17,
-                              background: state.view3d == three
-                                  ? YaksonColor.boogi
-                                  : YaksonColor.neutral,
-                              foreground: YaksonColor.primary,
-                              onPressed: () => onView(three),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ],
+              Center(
+                child: BoogiBounce(
+                  child: boogiPicture(
+                    outfitById(state.outfit).asset,
+                    220,
+                    label: '${outfitById(state.outfit).name} 옷을 입은 부기',
                   ),
                 ),
-              if (state.view3d)
-                Boogi3D(
-                  outfit: state.outfit,
-                  move: moveFor(line.art),
-                  height: 260,
-                )
-              else
-                Center(
-                  child: BoogiBounce(
-                    child: boogiPicture(
-                      outfitById(state.outfit).asset,
-                      220,
-                      label: '${outfitById(state.outfit).name} 옷을 입은 부기',
-                    ),
-                  ),
-                ),
+              ),
               const SizedBox(height: 12),
               Text(
                 '레벨 ${state.level}',
@@ -442,36 +300,13 @@ class BoogiRoom extends StatelessWidget {
         const SizedBox(height: 12),
         BoogiSays(line: line, onVoice: onVoice, size: 110),
         const SizedBox(height: 12),
-        _ActionGrid(
-          children: [
-            YaksonButton(
-              '쓰다듬기',
-              subtitle: '오늘 ${today.affection}/${BoogiState.affectionLimit}',
-              background: YaksonColor.surface,
-              foreground: YaksonColor.primary,
-              onPressed: state.canPet(now) ? onPet : null,
-            ),
-            YaksonButton(
-              '밥 주기',
-              subtitle: '오늘 ${today.meals}/${BoogiState.mealLimit}',
-              background: YaksonColor.surface,
-              foreground: YaksonColor.primary,
-              onPressed: state.canFeed(now) ? onFeed : null,
-            ),
-            YaksonButton(
-              '부기와 대화',
-              background: YaksonColor.surface,
-              foreground: YaksonColor.primary,
-              onPressed: onTalk,
-            ),
-            YaksonButton(
-              attended ? '출석 완료' : '출석 체크',
-              subtitle: attended ? null : '코인 ${Mission.attendance.coins}개',
-              background: attended ? YaksonColor.neutral : YaksonColor.boogi,
-              foreground: YaksonColor.primary,
-              onPressed: attended ? null : onAttend,
-            ),
-          ],
+        _CareCard(today: today),
+        const SizedBox(height: 12),
+        YaksonButton(
+          '부기와 대화',
+          background: YaksonColor.surface,
+          foreground: YaksonColor.primary,
+          onPressed: onTalk,
         ),
         const SizedBox(height: 12),
         YaksonButton(
@@ -490,7 +325,10 @@ class BoogiRoom extends StatelessWidget {
                 '버튼을 눌러 미션을 하면 바로 코인을 받아요.',
                 style: type(17, c: YaksonColor.secondary),
               ),
-              for (final (index, mission) in Mission.values.indexed) ...[
+              for (final (index, mission)
+                  in Mission.values
+                      .where((mission) => !_CareCard.missions.contains(mission))
+                      .indexed) ...[
                 if (index > 0) const Divider(height: 24),
                 if (index == 0) const SizedBox(height: 12),
                 _MissionRow(
@@ -544,49 +382,49 @@ class BoogiRoom extends StatelessWidget {
   }
 }
 
-class _ActionGrid extends StatelessWidget {
-  const _ActionGrid({required this.children});
+/// Looking after 부기 needs no buttons: opening the app, petting 부기 and
+/// feeding it on the first screen tick these off by themselves.
+class _CareCard extends StatelessWidget {
+  const _CareCard({required this.today});
 
-  final List<Widget> children;
+  static const missions = [Mission.attendance, Mission.pet, Mission.feed];
+
+  /// 부기's state, already moved on to today.
+  final BoogiState today;
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, limits) {
-      final single =
-          MediaQuery.textScalerOf(context).scale(22) > limits.maxWidth / 12;
-      if (single) {
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            for (final (index, child) in children.indexed) ...[
-              if (index > 0) const SizedBox(height: 12),
-              child,
-            ],
-          ],
-        );
-      }
-      return Column(
-        children: [
-          for (var row = 0; row < children.length; row += 2) ...[
-            if (row > 0) const SizedBox(height: 12),
-            IntrinsicHeight(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: children[row]),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: row + 1 < children.length
-                        ? children[row + 1]
-                        : const SizedBox(),
-                  ),
-                ],
-              ),
+  Widget build(BuildContext context) => CardSurface(
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('오늘 부기 돌보기', style: type(22, w: FontWeight.w800)),
+        const SizedBox(height: 4),
+        Text(
+          keepWords('첫 화면에서 하면 저절로 체크돼요.'),
+          style: type(17, c: YaksonColor.secondary),
+        ),
+        for (final mission in missions) ...[
+          const Divider(height: 24),
+          _MissionRow(
+            mission: mission,
+            done: today.claimed.contains(mission),
+            step: (
+              progress: switch (mission) {
+                Mission.attendance => '앱을 열면 저절로 돼요',
+                Mission.pet =>
+                  '오늘 ${today.affection}/${BoogiState.affectionLimit}번 · '
+                      '첫 화면에서 쓰다듬어요',
+                _ =>
+                  '오늘 ${today.meals}/${BoogiState.mealLimit}번 · '
+                      '첫 화면에서 밥 줘요',
+              },
+              action: null,
+              onDo: null,
             ),
-          ],
+          ),
         ],
-      );
-    },
+      ],
+    ),
   );
 }
 
@@ -609,6 +447,8 @@ class QuestCard extends StatelessWidget {
     Mission.outing,
     Mission.allDoses,
     Mission.attendance,
+    Mission.pet,
+    Mission.feed,
   ];
 
   final BoogiState state;

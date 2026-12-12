@@ -7,8 +7,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:yakson_care/ai.dart';
 import 'package:yakson_care/boogi.dart';
-import 'package:yakson_care/boogi_3d.dart';
-import 'package:yakson_care/boogi_ui.dart';
 import 'package:yakson_care/dose.dart';
 import 'package:yakson_care/health.dart';
 import 'package:yakson_care/interactions.dart';
@@ -119,6 +117,44 @@ void main() {
     expect(parseVoice('오늘 날씨 어때?'), VoiceCommand.weather);
     expect(parseVoice('우산 가져가야 돼?'), VoiceCommand.weather);
     expect(parseVoice('병원 언제 가?'), VoiceCommand.visit);
+    expect(parseVoice('오늘 약 보여 줘'), VoiceCommand.today);
+    expect(parseVoice('나 이번 주 몇 등이야'), VoiceCommand.coins);
+    expect(parseVoice('30분 걸었어'), VoiceCommand.walk);
+  });
+
+  test('everyday talk is not taken for a command', () {
+    // Talk about family, meals or fruit is no call and no dose.
+    expect(parseVoice('딸기 먹고 싶다'), VoiceCommand.chat);
+    expect(parseVoice('딸이 어제 왔다 갔어'), VoiceCommand.chat);
+    expect(parseVoice('전화기 어디 뒀지'), VoiceCommand.chat);
+    expect(parseVoice('점심 밥 먹었어'), VoiceCommand.chat);
+    expect(parseVoice('밥 먹고 약 먹었어'), VoiceCommand.taken);
+    expect(parseVoice('아직 다음 약 멀었어?'), isNot(VoiceCommand.notYet));
+    expect(parseVoice('배고프다'), VoiceCommand.chat);
+  });
+
+  test('부기 AI answers are read as an action and a reply', () {
+    expect(
+      parseAssist(
+        jsonEncode({'action': 'walk', 'reply': ' 잘하셨어요! ', 'amount': 30}),
+      ),
+      (action: 'walk', reply: '잘하셨어요!', amount: 30),
+    );
+    expect(parseAssist('```json\n{"action":"chat","reply":"안녕하세요"}\n```'), (
+      action: 'chat',
+      reply: '안녕하세요',
+      amount: null,
+    ));
+    expect(parseAssist('{"action":"dance","reply":"춤!"}'), isNull);
+    expect(parseAssist('그냥 글'), isNull);
+    expect(assistActions, contains('callGuardian'));
+    expect(
+      assistActions.where(
+        (name) => VoiceCommand.values.asNameMap()[name] == null,
+      ),
+      isEmpty,
+      reason: 'every action 부기 AI may pick is one the app can do',
+    );
   });
 
   group('interactions', () {
@@ -280,11 +316,12 @@ void main() {
     expect(state.points, 30);
     expect(state.coins, 30);
     expect(state.weekPoints(now), 20, reason: 'Sunday is last week');
-    state = state.feed(now);
-    expect(state.coins, 30, reason: 'meals are free');
-    expect(state.points, 30);
+    state = state.feed(now).feed(now);
+    // Meals cost nothing; the feeding quest pays once a day.
+    expect(state.coins, 30 + Mission.feed.coins);
+    expect(state.points, 35);
     final copy = BoogiState.fromJson(state.copyWith(wake: true).toJson());
-    expect((copy.points, copy.weekPoints(now), copy.wake), (30, 20, true));
+    expect((copy.points, copy.weekPoints(now), copy.wake), (35, 25, true));
     final legacy = Map<String, dynamic>.of(state.toJson())
       ..remove('points')
       ..remove('earned')
@@ -344,15 +381,6 @@ void main() {
     expect(hits.last, contains(BoogiAi.fallbackModel));
   });
 
-  test('3D 부기 moves with what 부기 says', () {
-    expect(moveFor(BoogiArt.hello.asset), BoogiMove.wave);
-    expect(moveFor(BoogiArt.proud.asset), BoogiMove.dance);
-    expect(moveFor(BoogiArt.faceWink.asset), BoogiMove.wink);
-    expect(moveFor(BoogiArt.confused.asset), BoogiMove.think);
-    expect(moveFor(BoogiArt.base.asset), BoogiMove.idle);
-    expect(moveFor('assets/boogi/dress/hanbok_cheer.png'), BoogiMove.cheer);
-  });
-
   test('ranking settings keep the secret out of reports', () async {
     final secret = newRankSecret(Random(1));
     expect(secret, hasLength(40));
@@ -409,18 +437,15 @@ void main() {
     await expectLater(down.leaderboard('all'), throwsA(isA<RankException>()));
   });
 
-  test('changing clothes keeps the 3D or drawn view 부기 was shown in', () {
-    var state = const BoogiState(coins: 100);
-    expect(state.view3d, isTrue);
-    state = state.buy(outfits[1]);
+  test('saves from the 3D days still load, clothes and all', () {
+    var state = const BoogiState(coins: 100).buy(outfits[1]);
     expect(state.outfit, outfits[1].id);
-    expect(state.view3d, isTrue);
-    state = state.copyWith(view3d: false);
-    expect(state.wear(outfits.first).view3d, isFalse);
-    expect(state.wear(outfits.first).outfit, 'base');
-    final legacy = Map<String, dynamic>.of(state.toJson())..remove('view3d');
-    expect(BoogiState.fromJson(legacy).view3d, isTrue);
-    expect(BoogiState.fromJson(state.toJson()).view3d, isFalse);
+    final legacy = {...state.toJson(), 'view3d': true};
+    final loaded = BoogiState.fromJson(legacy);
+    expect(loaded.outfit, outfits[1].id);
+    expect(loaded.toJson(), isNot(contains('view3d')));
+    state = loaded.wear(outfits.first);
+    expect(state.outfit, 'base');
   });
 
   test('the report carries a code and adherence only', () {

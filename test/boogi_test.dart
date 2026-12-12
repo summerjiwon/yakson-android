@@ -28,23 +28,27 @@ void main() {
     );
   });
 
-  test('petting and feeding have daily limits and feeding is free', () {
+  test('petting and feeding have daily limits and check their quests', () {
     var state = const BoogiState(coins: 100);
     for (var i = 0; i < BoogiState.affectionLimit; i++) {
       state = state.pet(now);
     }
     expect(state.canPet(now), isFalse);
     expect(state.pet(now), same(state));
+    expect(state.claimedToday(Mission.pet, now), isTrue);
+    expect(state.coins, 100 + Mission.pet.coins);
 
     for (var i = 0; i < BoogiState.mealLimit; i++) {
       state = state.feed(now);
     }
-    expect(state.coins, 100);
+    // Each quest pays once a day, however often 부기 is fed or patted.
+    expect(state.coins, 100 + Mission.pet.coins + Mission.feed.coins);
+    expect(state.claimedToday(Mission.feed, now), isTrue);
     expect(state.canFeed(now), isFalse);
     expect(state.canFeed(now.add(const Duration(days: 1))), isTrue);
     // No coins are needed to feed 부기.
     expect(const BoogiState().canFeed(now), isTrue);
-    expect(const BoogiState().feed(now).coins, 0);
+    expect(const BoogiState().feed(now).coins, Mission.feed.coins);
   });
 
   test('outfits are bought once with enough coins, then worn', () {

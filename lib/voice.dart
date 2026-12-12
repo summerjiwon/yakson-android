@@ -13,6 +13,8 @@ enum VoiceCommand {
   unsure,
   notYet,
   nextDose,
+  today,
+  coins,
   emergency,
   unwell,
   callGuardian,
@@ -27,6 +29,8 @@ enum VoiceCommand {
 }
 
 /// Understands short spoken Korean requests. "부기야" in front is optional.
+/// Used when 부기 AI cannot be: every word list asks for a whole phrase, so
+/// that talk about a daughter or lunch is not taken for a call or a dose.
 VoiceCommand parseVoice(String heard) {
   final words = heard.replaceAll(RegExp(r'[\s.,!?~]+'), '');
   bool has(List<String> parts) => parts.any(words.contains);
@@ -37,27 +41,53 @@ VoiceCommand parseVoice(String heard) {
   if (has(['기억이안', '기억안', '먹었는지모르', '먹었나', '헷갈'])) {
     return VoiceCommand.unsure;
   }
-  if (has(['안먹었', '아직', '이따', '나중에'])) return VoiceCommand.notYet;
-  if (has(['먹었어', '먹었다', '먹었음', '먹었습니다', '먹었지', '복용했', '다먹었'])) {
+  if (has(['안먹었', '아직안', '이따먹', '이따가먹', '나중에먹'])) {
+    return VoiceCommand.notYet;
+  }
+  if (has(['물마셨', '물한잔', '물먹었', '물을마셨', '물을먹었'])) {
+    return VoiceCommand.water;
+  }
+  final ate = has(['먹었어', '먹었다', '먹었음', '먹었습니다', '먹었지', '복용했', '다먹었']);
+  // "밥 먹었어" is about a meal, not a dose.
+  if (ate &&
+      (words.contains('약') || !has(['밥', '식사', '국', '반찬', '간식', '과일']))) {
     return VoiceCommand.taken;
   }
-  if (has(['보호자', '딸', '아들', '며느리', '사위', '가족', '전화'])) {
+  if (has([
+    '보호자',
+    '딸한테',
+    '딸에게',
+    '딸이랑',
+    '아들한테',
+    '아들에게',
+    '며느리한테',
+    '사위한테',
+    '가족한테',
+    '전화해',
+    '전화걸',
+    '전화좀',
+    '전화줘',
+    '통화',
+  ])) {
     return VoiceCommand.callGuardian;
   }
-  if (has(['아파', '아프', '어지러', '불편', '메스꺼', '속이안좋', '두근'])) {
+  if (has(['아파', '아프', '어지러', '메스꺼', '속이안좋', '두근'])) {
     return VoiceCommand.unwell;
   }
-  if (has(['무슨약', '다음약', '약언제', '약뭐', '약시간', '오늘약', '약알려'])) {
+  if (has(['오늘약', '오늘먹을약', '약보여', '약목록'])) return VoiceCommand.today;
+  if (has(['무슨약', '다음약', '약언제', '약뭐', '약시간', '약알려'])) {
     return VoiceCommand.nextDose;
+  }
+  if (has(['코인', '순위', '등수', '몇등', '퀘스트', '미션'])) {
+    return VoiceCommand.coins;
   }
   if (has(['날씨', '비와', '비오', '눈와', '눈오', '우산', '덥나', '춥나', '기온'])) {
     return VoiceCommand.weather;
   }
   if (has(['병원', '진료', '예약'])) return VoiceCommand.visit;
-  if (has(['물마셨', '물한잔', '물먹었', '물을마셨'])) return VoiceCommand.water;
-  if (has(['걸었', '산책', '운동했'])) return VoiceCommand.walk;
+  if (has(['걸었', '산책했', '운동했'])) return VoiceCommand.walk;
   if (has(['출석'])) return VoiceCommand.attend;
-  if (has(['밥줄', '밥먹자', '배고프', '밥줘'])) return VoiceCommand.feed;
+  if (has(['밥줄', '밥주자', '밥먹자', '밥줘'])) return VoiceCommand.feed;
   if (has(['약봉지', '약봉투', '처방전', '사진찍', '찍어줘', '찍을래', '카메라'])) {
     return VoiceCommand.scan;
   }

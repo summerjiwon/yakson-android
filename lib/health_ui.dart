@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -374,75 +376,145 @@ Future<List<double>?> _askNumbers(
   );
 }
 
-/// The month view of medication: a pleased 부기 marks a day with every dose taken.
-class DoseCalendar extends StatelessWidget {
+/// Sunday first, as on the paper calendars at home.
+const _calendarHead = ['일', '월', '화', '수', '목', '금', '토'];
+const _saturday = Color(0xFF1B64DA);
+
+/// The month view of medication, made to read like a wall calendar: big
+/// dates, a pleased 부기 on days with every dose taken, an orange mark on
+/// days with a missed dose. Tapping a day shows that day's doses.
+class DoseCalendar extends StatefulWidget {
   const DoseCalendar({super.key, required this.now, required this.book});
 
   final DateTime now;
   final DoseBook book;
 
   @override
+  State<DoseCalendar> createState() => _DoseCalendarState();
+}
+
+class _DoseCalendarState extends State<DoseCalendar> {
+  /// Months back from this month: 0 is this month.
+  int _back = 0;
+
+  static const _furthest = 12;
+
+  void _showDay(DateTime date) {
+    final now = widget.now;
+    final doses = [...widget.book.onDay(date)]
+      ..sort((a, b) => a.due.compareTo(b.due));
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: Text(
+            '${date.month}월 ${date.day}일 ${_weekdays[date.weekday - 1]}요일',
+            style: type(24, w: FontWeight.w800),
+          ),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (doses.isEmpty)
+                Text('이날은 먹을 약이 없었어요.', style: type(19))
+              else
+                for (final dose in doses)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: _DoseLine(dose: dose, now: now),
+                  ),
+            ],
+          ),
+          actions: [
+            YaksonButton(
+              '닫기',
+              minHeight: 56,
+              size: 18,
+              onPressed: () => Navigator.pop(context),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final first = DateTime(now.year, now.month);
-    final days = DateTime(now.year, now.month + 1, 0).day;
-    var taken = 0;
-    var settled = 0;
+    final now = widget.now;
+    final today = calendarDay(now);
+    final first = DateTime(now.year, now.month - _back);
+    final days = DateTime(first.year, first.month + 1, 0).day;
+    var full = 0;
+    var missedDays = 0;
+    var counted = 0;
     final cells = <Widget>[
-      for (var blank = 1; blank < first.weekday; blank++) const SizedBox(),
+      for (var blank = 0; blank < first.weekday % 7; blank++) const SizedBox(),
     ];
     for (var day = 1; day <= days; day++) {
-      final date = DateTime(now.year, now.month, day);
-      final future = date.isAfter(calendarDay(now));
+      final date = DateTime(first.year, first.month, day);
+      final future = date.isAfter(today);
       final tally = future
           ? (taken: 0, settled: 0, total: 0)
-          : book.tally(date, now);
-      taken += tally.taken;
-      settled += tally.settled;
+          : widget.book.tally(date, now);
       final perfect =
           tally.total > 0 &&
           tally.settled == tally.total &&
           tally.taken == tally.total;
-      // A dot marks a day with a missed or unsure dose.
-      final partial = tally.settled > tally.taken;
-      cells.add(
-        Semantics(
-          label:
-              '${now.month}월 $day일, '
-              '${perfect
-                  ? '약을 모두 먹음'
-                  : partial
-                  ? '${tally.taken}/${tally.total}회 먹음'
-                  : '기록 없음'}',
-          excludeSemantics: true,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: date == calendarDay(now)
-                  ? YaksonColor.boogiSubtle
-                  : Colors.transparent,
-              borderRadius: BorderRadius.circular(10),
-            ),
+      final missed = tally.settled > tally.taken;
+      // Today counts once its doses are all settled, so the month does not
+      // read as missed before the medicine time has come.
+      if (tally.total > 0 &&
+          !future &&
+          (date.isBefore(today) || tally.settled == tally.total)) {
+        counted++;
+        if (perfect) full++;
+        if (missed) missedDays++;
+      }
+      final isToday = date == today;
+      final dayColor = future
+          ? YaksonColor.muted
+          : date.weekday == DateTime.sunday
+          ? YaksonColor.dangerText
+          : date.weekday == DateTime.saturday
+          ? _saturday
+          : YaksonColor.primary;
+      final cell = DecoratedBox(
+        decoration: BoxDecoration(
+          color: perfect
+              ? YaksonColor.brandSubtle
+              : missed
+              ? YaksonColor.warningSubtle
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(12),
+          border: isToday
+              ? Border.all(color: YaksonColor.brand, width: 3)
+              : null,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.all(2),
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
             child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
+              mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
                   '$day',
                   textScaler: TextScaler.noScaling,
                   style: type(
-                    14,
-                    w: FontWeight.w700,
-                    c: future ? YaksonColor.muted : YaksonColor.body,
+                    20,
+                    w: isToday ? FontWeight.w800 : FontWeight.w700,
+                    c: dayColor,
                   ),
                 ),
-                SizedBox(
-                  height: 22,
+                SizedBox.square(
+                  dimension: 26,
                   child: perfect
-                      ? boogiPicture(BoogiArt.facePleased.asset, 22)
-                      : partial
-                      ? const Center(
-                          child: CircleAvatar(
-                            radius: 5,
-                            backgroundColor: YaksonColor.warning,
-                          ),
+                      ? boogiPicture(BoogiArt.facePleased.asset, 26)
+                      : missed
+                      ? const Icon(
+                          Icons.error_rounded,
+                          size: 24,
+                          color: YaksonColor.warning,
                         )
                       : null,
                 ),
@@ -451,45 +523,204 @@ class DoseCalendar extends StatelessWidget {
           ),
         ),
       );
+      final label =
+          '${first.month}월 $day일'
+          '${isToday ? ', 오늘' : ''}, '
+          '${future
+              ? '아직 오지 않은 날'
+              : tally.total == 0
+              ? '먹을 약 없음'
+              : perfect
+              ? '약을 모두 먹음'
+              : missed
+              ? '${tally.total}번 중 ${tally.taken}번 먹음'
+              : '${tally.total}번 중 ${tally.taken}번 먹음, 아직 남음'}';
+      cells.add(
+        Semantics(
+          button: !future,
+          label: label,
+          excludeSemantics: true,
+          child: future
+              ? cell
+              : InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => _showDay(date),
+                  child: cell,
+                ),
+        ),
+      );
     }
-    final rate = settled == 0 ? null : (taken * 100 / settled).round();
+    final thisMonth = _back == 0;
+    final summary = counted == 0
+        ? '이 달에는 아직 기록이 없어요.'
+        : full == counted
+        ? '$counted일 모두 약을 다 드셨어요. 정말 잘하셨어요!'
+        : '$counted일 중 $full일 약을 다 드셨어요.'
+              '${missedDays > 0 ? ' 놓친 날은 $missedDays일이에요.' : ''}';
     return CardSurface(
       padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('${now.month}월 복약 달력', style: type(22, w: FontWeight.w800)),
-          const SizedBox(height: 4),
           Text(
-            rate == null ? '아직 기록이 없어요.' : '이번 달 복약률 $rate%',
-            style: type(19, w: FontWeight.w700, c: YaksonColor.brandStrong),
+            '${first.year == now.year ? '' : '${first.year}년 '}'
+            '${first.month}월 복약 달력',
+            style: type(26, w: FontWeight.w800),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 6),
           Text(
-            keepWords('약을 모두 먹은 날에는 웃는 부기가 나와요.'),
-            style: type(16, c: YaksonColor.secondary),
+            keepWords(summary),
+            style: type(20, w: FontWeight.w700, c: YaksonColor.brandStrong),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: YaksonButton(
+                  '지난달',
+                  minHeight: 56,
+                  size: 18,
+                  background: YaksonColor.neutral,
+                  foreground: YaksonColor.primary,
+                  onPressed: _back >= _furthest
+                      ? null
+                      : () => setState(() => _back++),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: YaksonButton(
+                  '다음달',
+                  minHeight: 56,
+                  size: 18,
+                  background: YaksonColor.neutral,
+                  foreground: YaksonColor.primary,
+                  onPressed: thisMonth ? null : () => setState(() => _back--),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           GridView.count(
             crossAxisCount: 7,
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
-            childAspectRatio: .82,
+            mainAxisSpacing: 4,
+            crossAxisSpacing: 4,
+            childAspectRatio: .74,
             children: [
-              for (final name in _weekdays)
+              for (final (index, name) in _calendarHead.indexed)
                 Center(
                   child: Text(
                     name,
                     textScaler: TextScaler.noScaling,
                     style: type(
-                      14,
+                      18,
                       w: FontWeight.w800,
-                      c: YaksonColor.tertiary,
+                      c: index == 0
+                          ? YaksonColor.dangerText
+                          : index == 6
+                          ? _saturday
+                          : YaksonColor.secondary,
                     ),
                   ),
                 ),
               ...cells,
             ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 16,
+            runSpacing: 8,
+            children: [
+              _Legend(
+                color: YaksonColor.brandSubtle,
+                mark: boogiPicture(BoogiArt.facePleased.asset, 22),
+                label: '다 먹은 날',
+              ),
+              const _Legend(
+                color: YaksonColor.warningSubtle,
+                mark: Icon(
+                  Icons.error_rounded,
+                  size: 20,
+                  color: YaksonColor.warning,
+                ),
+                label: '놓친 약이 있는 날',
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            keepWords('날짜를 누르면 그날 먹은 약을 볼 수 있어요.'),
+            style: type(17, c: YaksonColor.secondary),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Legend extends StatelessWidget {
+  const _Legend({required this.color, required this.mark, required this.label});
+
+  final Color color;
+  final Widget mark;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      DecoratedBox(
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: SizedBox.square(dimension: 32, child: Center(child: mark)),
+      ),
+      const SizedBox(width: 8),
+      Text(label, style: type(17)),
+    ],
+  );
+}
+
+/// One dose of a day: its time, its name and what happened.
+class _DoseLine extends StatelessWidget {
+  const _DoseLine({required this.dose, required this.now});
+
+  final Dose dose;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final (text, color) = switch (dose.status(now)) {
+      DoseStatus.taken => ('먹었어요', YaksonColor.brandStrong),
+      DoseStatus.missed => ('놓쳤어요', YaksonColor.dangerText),
+      DoseStatus.unsure => ('먹었는지 모름', YaksonColor.warningText),
+      DoseStatus.scheduled => ('아직이에요', YaksonColor.tertiary),
+    };
+    return Semantics(
+      label: '${clockText(dose.due)} ${dose.name}, $text',
+      excludeSemantics: true,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  clockText(dose.due),
+                  style: type(17, c: YaksonColor.secondary),
+                ),
+                Text(dose.name, style: type(19, w: FontWeight.w700)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            text,
+            style: type(18, w: FontWeight.w800, c: color),
           ),
         ],
       ),

@@ -16,6 +16,30 @@ typedef ReadMedicine = ({
   MedicineGroup? group,
 });
 
+/// What 부기 AI made of a spoken request: what the app should do, what
+/// 부기 says, and a number when one was said (cups of water, minutes walked).
+typedef Assist = ({String action, String reply, int? amount});
+
+/// The actions 부기 AI may pick, by the name of the app's voice commands.
+const assistActions = [
+  'taken',
+  'unsure',
+  'notYet',
+  'nextDose',
+  'today',
+  'coins',
+  'emergency',
+  'unwell',
+  'callGuardian',
+  'water',
+  'walk',
+  'feed',
+  'scan',
+  'weather',
+  'visit',
+  'chat',
+];
+
 class AiException implements Exception {
   const AiException(this.message, {this.server = false});
 
@@ -47,6 +71,45 @@ const _chatSystem = '''
 
 아래 "오늘 정보"는 앱이 넣어 준 참고 정보입니다. 대화에 필요할 때만 씁니다.
 ''';
+
+const _assistRules = '''
+지금은 어르신이 "부기야" 하고 부른 뒤 한 말을 듣고, 앱이 할 일(action)과 부기가 소리 내어 할 대답(reply)을 정합니다.
+말소리를 글로 바꾼 것이라 글자가 조금 틀릴 수 있으니 뜻을 짐작해서 이해합니다.
+
+action은 아래 중 하나만 고릅니다. 애매하면 chat입니다.
+- taken: 방금 약을 먹었다고 말할 때 ("약 먹었어", "아침 약 먹었다"). 밥이나 물을 먹었다는 말은 아닙니다.
+- unsure: 약을 먹었는지 기억이 안 난다고 할 때
+- notYet: 약을 아직 안 먹었다, 이따 먹겠다고 할 때
+- nextDose: 다음 약이나 약 먹을 시간을 물을 때
+- today: 오늘 먹을 약을 보여 달라고 할 때
+- coins: 코인, 퀘스트, 미션, 순위, 등수를 물을 때
+- emergency: 가슴 통증, 숨이 참, 쓰러짐, 말이 어눌함, 심한 출혈처럼 위급하거나 119를 말할 때
+- unwell: 위급하지는 않지만 몸이 안 좋다고 할 때
+- callGuardian: 가족이나 보호자에게 전화해 달라고 분명히 부탁할 때만. 가족 이야기를 하는 것만으로는 고르지 않습니다.
+- water: 물을 마셨다고 할 때 (amount: 컵 수, 말하지 않았으면 1)
+- walk: 걷기, 산책, 운동을 했다고 할 때 (amount: 분, 말하지 않았으면 null)
+- feed: 부기에게 밥을 주자고 할 때
+- scan: 처방전이나 약 봉투를 찍어서 약을 등록하자고 할 때
+- weather: 날씨를 물을 때
+- visit: 병원 가는 날을 물을 때
+- chat: 그 밖의 모든 말 (인사, 안부, 이야기, 궁금한 것)
+
+reply는 부기가 할 말입니다. 1~2문장, 소리 내어 읽기 좋게 씁니다.
+chat이면 그 말에 대한 대답을, 다른 action이면 그 일을 하겠다는 짧은 말을 씁니다.
+약 이름과 시간은 "오늘 정보"에 있는 것만 말하고 지어내지 않습니다.
+''';
+
+/// Gemini's response schema for [BoogiAi.assist].
+final _assistSchema = {
+  'type': 'OBJECT',
+  'properties': {
+    'action': {'type': 'STRING', 'enum': assistActions},
+    'reply': {'type': 'STRING'},
+    'amount': {'type': 'INTEGER', 'nullable': true},
+  },
+  'required': ['action', 'reply'],
+  'propertyOrdering': ['action', 'reply', 'amount'],
+};
 
 /// The groups in words Gemini can follow, one per line.
 final _groupGuide = [
@@ -318,6 +381,30 @@ class BoogiAi {
     return text;
   }
 
+  /// Understands what was said after "부기야", like an assistant: what
+  /// the app should do and what 부기 says. [turns] are the conversation so
+  /// far, the request last.
+  Future<Assist> assist(List<ChatTurn> turns, {required String today}) async {
+    final text = await _send({
+      'systemInstruction': _text('$_chatSystem\n$_assistRules\n오늘 정보:\n$today'),
+      'contents': [
+        for (final turn in turns)
+          {'role': turn.fromUser ? 'user' : 'model', ..._text(turn.text)},
+      ],
+      'generationConfig': {
+        'responseMimeType': 'application/json',
+        'responseSchema': _assistSchema,
+        'temperature': 0.3,
+        'maxOutputTokens': 1024,
+      },
+    });
+    final assist = parseAssist(text);
+    if (assist == null) {
+      throw const AiException('부기 AI가 잠시 대답하지 못했어요.');
+    }
+    return assist;
+  }
+
   /// Reads medicines from a prescription or pill-bag photo.
   Future<List<ReadMedicine>> readPrescription(
     Uint8List image,
@@ -437,6 +524,31 @@ String? imageType(Uint8List bytes) {
 }
 
 /// Turns the structured answer into medicines, dropping anything unusable.
+/// The action and reply in 부기 AI's answer, or null when it is not one.
+Assist? parseAssist(String text) {
+  final Object? json;
+  final fenced = RegExp(
+    r'^```(?:json)?\s*([\s\S]*?)\s*```$',
+  ).firstMatch(text.trim());
+  try {
+    json = jsonDecode(fenced?.group(1) ?? text);
+  } on FormatException {
+    return null;
+  }
+  if (json case {
+    'action': final String action,
+    'reply': final String reply,
+  } when assistActions.contains(action)) {
+    final amount = json['amount'];
+    return (
+      action: action,
+      reply: reply.trim(),
+      amount: amount is num ? amount.round() : null,
+    );
+  }
+  return null;
+}
+
 List<ReadMedicine> parsePrescription(String text) {
   final Object? json;
   final fenced = RegExp(

@@ -7,8 +7,7 @@ import 'dose.dart';
 const boogiCopyright =
     '부기 캐릭터 ©2021. Busan Metropolitan City All Rights Reserved.\n'
     '공공누리 제4유형(출처표시·상업적 이용금지·변경금지)에 따라 원본 그대로 사용했어요. '
-    '옷 입은 동작 그림만 원본 옷 그림과 동작 그림을 합쳤어요. '
-    '3D 부기는 부산시 3D 가이드의 비율대로 앱이 직접 만든 모델이에요.';
+    '옷 입은 동작 그림만 원본 옷 그림과 동작 그림을 합쳤어요.';
 
 enum BoogiArt {
   base('base'),
@@ -69,6 +68,8 @@ Outfit outfitById(String id) =>
 enum Mission {
   allDoses('오늘 약 모두 먹기', 20),
   attendance('부기와 출석 체크', 10),
+  pet('부기 쓰다듬어 주기', 5),
+  feed('부기 밥 주기', 5),
   health('건강 기록 남기기', 5),
   walk('30분 걷기', 10),
   water('물 6컵 마시기', 5),
@@ -102,7 +103,6 @@ class BoogiState {
     this.wake = false,
     this.ear = false,
     this.scene = 0,
-    this.view3d = true,
     this.points = 0,
     this.earned = const {},
   });
@@ -144,9 +144,6 @@ class BoogiState {
 
   /// The place 부기 stands in on the home stage.
   final int scene;
-
-  /// Shows 3D 부기 in the room; otherwise the drawn 부기 in its outfit.
-  final bool view3d;
 
   /// Reward points ever earned. Spending coins never lowers them, so they
   /// can rank participants.
@@ -231,7 +228,6 @@ class BoogiState {
     bool? wake,
     bool? ear,
     int? scene,
-    bool? view3d,
     int? points,
     Map<String, int>? earned,
   }) => BoogiState(
@@ -249,7 +245,6 @@ class BoogiState {
     wake: wake ?? this.wake,
     ear: ear ?? this.ear,
     scene: scene ?? this.scene,
-    view3d: view3d ?? this.view3d,
     points: points ?? this.points,
     earned: earned ?? this.earned,
   );
@@ -297,16 +292,21 @@ class BoogiState {
     return state.meals < mealLimit;
   }
 
+  /// Petting 부기 on the stage also ticks off today's petting quest.
   BoogiState pet(DateTime now) {
     final state = on(now);
     if (state.affection >= affectionLimit) return this;
-    return state.copyWith(affection: state.affection + 1, xp: state.xp + 2);
+    return state
+        .copyWith(affection: state.affection + 1, xp: state.xp + 2)
+        .claim(Mission.pet, now);
   }
 
   BoogiState feed(DateTime now) {
     final state = on(now);
     if (!state.canFeed(now)) return this;
-    return state.copyWith(meals: state.meals + 1, xp: state.xp + 10);
+    return state
+        .copyWith(meals: state.meals + 1, xp: state.xp + 10)
+        .claim(Mission.feed, now);
   }
 
   BoogiState buy(Outfit item) {
@@ -318,7 +318,7 @@ class BoogiState {
     );
   }
 
-  /// Puts on an outfit 부기 owns; 3D 부기 and the drawn one both wear it.
+  /// Puts on an outfit 부기 owns.
   BoogiState wear(Outfit item) =>
       owned.contains(item.id) ? copyWith(outfit: item.id) : this;
 
@@ -351,7 +351,6 @@ class BoogiState {
       wake: json['wake'] as bool? ?? false,
       ear: json['ear'] as bool? ?? false,
       scene: max(0, json['scene'] as int? ?? 0),
-      view3d: json['view3d'] as bool? ?? true,
       points: max(0, json['points'] as int? ?? 0),
       earned: {
         for (final entry
@@ -376,7 +375,6 @@ class BoogiState {
     'wake': wake,
     'ear': ear,
     'scene': scene,
-    'view3d': view3d,
     'points': points,
     'earned': earned,
   };

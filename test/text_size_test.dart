@@ -314,9 +314,12 @@ void main() {
           await tester.pump(const Duration(seconds: 13));
           await tester.pumpAndSettle();
           await shot(tester, '${where}_01b_home_later');
-          await scrollDown(tester);
-          await shot(tester, '${where}_02_home_bottom');
 
+          // 오늘 약 is its own page now.
+          await tapText(tester, '오늘 약');
+          await shot(tester, '${where}_02_today');
+          await scrollDown(tester);
+          await shot(tester, '${where}_02b_today_bottom');
           await tester.drag(
             find.byType(Scrollable).first,
             const Offset(0, 4000),
@@ -324,6 +327,15 @@ void main() {
           await tester.pumpAndSettle();
           await tapText(tester, '약 먹었어요');
           await shot(tester, '${where}_03_record');
+          await back(tester);
+          await back(tester);
+
+          // The coins open today's quests and the ranking.
+          await tester.tap(find.bySemanticsLabel(RegExp(r'^코인 \d+개. 오늘의 퀘스트')));
+          await tester.pumpAndSettle();
+          await shot(tester, '${where}_03b_coins');
+          await scrollDown(tester);
+          await shot(tester, '${where}_03c_coins_bottom');
           await back(tester);
 
           await tapText(tester, '부기');
@@ -338,8 +350,10 @@ void main() {
 
           await tapText(tester, '내 약통');
           await shot(tester, '${where}_08_pillbox');
-          await tapText(tester, '약 등록하기');
-          await shot(tester, '${where}_09_add_medicine');
+          await tapText(tester, '처방전 사진으로 등록\n약 봉지나 처방전을 찍으면 부기 AI가 읽어요');
+          await shot(tester, '${where}_09_add_sheet');
+          await tapText(tester, '사진 없이 직접 입력하기');
+          await shot(tester, '${where}_09b_add_medicine');
           await back(tester);
 
           await tapText(tester, '설정');
