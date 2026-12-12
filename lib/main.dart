@@ -296,10 +296,26 @@ class _HomeState extends State<_Home> {
   bool _earListening = false;
   bool _resumed = true;
 
-  /// Keeps "부기야" heard while the app is in the background (Android).
+  /// Hears "부기야" on the phone itself, also in the background (Android).
   late final EarKeeper _earKeeper = widget.earKeeper ?? EarKeeper.platform();
   bool _earKept = false;
   bool _earStarting = false;
+
+  /// How the phone's own listening is doing: "fetching" the speech model,
+  /// "listening", "failed" or "off"; and how starting it went.
+  String? _earState;
+  double? _earProgress;
+  EarStart? _earStart;
+
+  /// What the "부기야" setting says about the listening, as it changes.
+  final _earNote = ValueNotifier<String?>(null);
+
+  /// After "네, 부기예요!" in the background, what is said next is the
+  /// request.
+  DateTime? _askUntil;
+
+  /// Takes the next words heard, while the "부기야" sheet is open.
+  ValueChanged<String>? _nextHeard;
 
   /// What was asked from the background that needs the screen, done when
   /// the app is opened.
@@ -357,7 +373,10 @@ class _HomeState extends State<_Home> {
   void initState() {
     super.initState();
     _clock = Timer.periodic(const Duration(seconds: 15), (_) => _refresh());
-    _earKeeper.onStopped = _earStoppedOutside;
+    _earKeeper
+      ..onStopped = _earStoppedOutside
+      ..onHeard = _earHeard
+      ..onState = _earChanged;
     _lifecycle = AppLifecycleListener(
       onHide: () {
         _resumed = false;
@@ -371,6 +390,7 @@ class _HomeState extends State<_Home> {
         _speakTurn++;
         _speaking = false;
         unawaited(_voiceEngine?.stop());
+        unawaited(_earKeeper.quiet(false));
       },
       onResume: () {
         _resumed = true;
@@ -576,13 +596,17 @@ class _HomeState extends State<_Home> {
   Future<void> _playNote(VoiceNote note) async {
     final turn = ++_speakTurn;
     _speaking = true;
+    unawaited(_earKeeper.quiet(true));
     try {
       await _voiceEngine?.stop();
       await _noteDevice.play(note.path);
     } on Object {
       // A missing file just means no message this time.
     } finally {
-      if (turn == _speakTurn) _speaking = false;
+      if (turn == _speakTurn) {
+        _speaking = false;
+        unawaited(_earKeeper.quiet(false));
+      }
     }
   }
 
@@ -965,8 +989,12 @@ class _HomeState extends State<_Home> {
     _earTimer?.cancel();
     _greetingTimer?.cancel();
     unawaited(_device?.stop());
-    _earKeeper.onStopped = null;
+    _earKeeper
+      ..onStopped = null
+      ..onHeard = null
+      ..onState = null;
     if (_earKept) unawaited(_earKeeper.stop());
+    _earNote.dispose();
     super.dispose();
   }
 
@@ -1193,21 +1221,26 @@ class _HomeState extends State<_Home> {
     }
   }
 
-  /// Starts (or, [again], restarts) the background "부기야" listening while
-  /// it is on, and stops it when it is turned off.
-  Future<void> _keepEar({bool again = false}) async {
-    if (!_loaded || !mounted) return;
+  /// Starts (or, [again], restarts) the phone's own "부기야" listening while
+  /// it is on, and stops it when it is turned off. [useData] lets its
+  /// speech model come over mobile data.
+  Future<void> _keepEar({bool again = false, bool useData = false}) async {
+    if (!_loaded || !mounted || !_earKeeper.hears) return;
     if (!_boogi.ear) {
       if (_earKept) {
         _earKept = false;
         await _earKeeper.stop();
       }
+      _showEar();
       return;
     }
-    if ((_earKept && !again) || _earStarting || !_resumed) return;
+    if ((_earKept && !again && !useData) || _earStarting || !_resumed) return;
     _earStarting = true;
     try {
-      _earKept = await _earKeeper.start();
+      final started = await _earKeeper.start(useData: useData);
+      _earKept = started == EarStart.started;
+      _earStart = started;
+      _showEar();
     } finally {
       _earStarting = false;
     }
@@ -1220,6 +1253,86 @@ class _HomeState extends State<_Home> {
     _earTimer?.cancel();
     if (!_resumed) unawaited(_device?.stop());
     unawaited(_saveBoogi(_boogi.copyWith(ear: false)));
+    _showEar();
+  }
+
+  void _earChanged(String state, double? progress) {
+    if (!mounted) return;
+    final was = _earState;
+    _earState = state;
+    _earProgress = progress;
+    if (state == 'off' || state == 'failed') _earKept = false;
+    _showEar();
+    setState(() {});
+    // The first time the speech model has come, 부기 says so.
+    if (state == 'listening' && was == 'fetching' && _resumed) {
+      _say(BoogiLine(BoogiArt.hello.asset, '이제 "부기야" 하고 부르면 대답할게요!'));
+    }
+    if (state == 'failed' && was == 'fetching' && _resumed) {
+      _notice('부기 귀를 받지 못했어요. 인터넷을 확인하고 앱을 다시 열어 주세요.');
+    }
+  }
+
+  /// Whether the phone's own listening is hearing now.
+  bool get _earHears =>
+      _earKeeper.hears && _earKept && _earState == 'listening';
+
+  void _showEar() {
+    _earNote.value = !_earKeeper.hears || !_boogi.ear
+        ? null
+        : switch ((_earStart, _earState)) {
+            (EarStart.denied, _) =>
+              '마이크를 허용해야 들을 수 있어요. 휴대폰 설정 > 애플리케이션 > '
+                  '부기야, 부탁해! > 권한에서 마이크를 허용해 주세요.',
+            (EarStart.wifi, _) => '와이파이에 연결되면 부기 귀(약 75MB)를 한 번 받고 듣기 시작해요.',
+            (_, 'fetching') =>
+              '부기 귀를 받는 중이에요 '
+                  '(${((_earProgress ?? 0) * 100).round()}%). 처음 한 번만 받아요.',
+            (_, 'listening') => '지금 듣고 있어요.',
+            (_, 'failed') => '부기 귀를 받지 못했어요. 인터넷을 확인하고 다시 받아 주세요.',
+            (EarStart.off, _) => '이 휴대폰에서는 "부기야"를 들을 수 없어요.',
+            _ => null,
+          };
+  }
+
+  /// Words heard by the phone's own listening: "부기야" and what follows.
+  void _earHeard(String words) {
+    if (!_loaded || !mounted || !_boogi.ear) return;
+    if (_nextHeard case final take?) return take(words);
+    if (_speaking) return;
+    if (_resumed &&
+        (_dialogOpen || ModalRoute.of(context)?.isCurrent == false)) {
+      return;
+    }
+    final request = afterWakeWord(words);
+    if (request == null) {
+      final asked = _askUntil;
+      if (asked != null && DateTime.now().isBefore(asked)) {
+        _askUntil = null;
+        unawaited(_command(words));
+      }
+      return;
+    }
+    _askUntil = null;
+    unawaited(request.isEmpty ? _answerCall() : _command(request));
+  }
+
+  /// The next words the phone's own listening hears, or null after a
+  /// while: for the "부기야" sheet, without the speech recognizer's beep.
+  Future<String?> _hearNext(ValueChanged<String> onWords) {
+    final heard = Completer<String?>();
+    final wait = Timer(const Duration(seconds: 10), () {
+      if (!heard.isCompleted) heard.complete(null);
+    });
+    _nextHeard = (words) {
+      if (heard.isCompleted) return;
+      onWords(words);
+      heard.complete(words);
+    };
+    return heard.future.whenComplete(() {
+      wait.cancel();
+      _nextHeard = null;
+    });
   }
 
   /// Reads [text] in [voice] and returns when it has been read out, so
@@ -1229,6 +1342,7 @@ class _HomeState extends State<_Home> {
     // one decides when 부기 has stopped talking.
     final turn = ++_speakTurn;
     _speaking = true;
+    unawaited(_earKeeper.quiet(true));
     // 부기 does not listen to itself: "부기야" listening stops while it
     // talks and starts again after.
     if (_earListening && widget.listen == null) {
@@ -1242,7 +1356,10 @@ class _HomeState extends State<_Home> {
     } on Object {
       // Speech is a convenience; the words are always on screen.
     } finally {
-      if (turn == _speakTurn) _speaking = false;
+      if (turn == _speakTurn) {
+        _speaking = false;
+        unawaited(_earKeeper.quiet(false));
+      }
     }
   }
 
@@ -2364,8 +2481,9 @@ class _HomeState extends State<_Home> {
     }
   }
 
-  Listen? get _listener =>
-      widget.listen ?? (kIsWeb ? null : (_device ??= DeviceListener()).call);
+  Listen? get _listener => _earHears
+      ? _hearNext
+      : widget.listen ?? (kIsWeb ? null : (_device ??= DeviceListener()).call);
   DeviceListener? _device;
 
   /// The family's own key when there is one, else the shared 부기 AI.
@@ -2410,7 +2528,7 @@ class _HomeState extends State<_Home> {
     if (!_loaded || !mounted || !_boogi.ear || _speaking || _awayForTask) {
       return false;
     }
-    if (!_resumed) return _earKept;
+    if (!_resumed) return false;
     return !_family &&
         _tab == 0 &&
         !_dialogOpen &&
@@ -2420,7 +2538,11 @@ class _HomeState extends State<_Home> {
   /// Listens again after [wait] while "부기야" listening is on.
   void _earNext([Duration wait = const Duration(milliseconds: 700)]) {
     _earTimer?.cancel();
-    if (!mounted || !_boogi.ear || _listener == null) return;
+    // Where the phone listens by itself, the speech recognizer (which
+    // beeps each time) is not used over and over.
+    if (!mounted || !_boogi.ear || _listener == null || _earKeeper.hears) {
+      return;
+    }
     _earTimer = Timer(wait, () => unawaited(_earOnce()));
   }
 
@@ -2463,6 +2585,10 @@ class _HomeState extends State<_Home> {
     await _speak(_here);
     if (!mounted) return;
     if (_resumed) return _voice();
+    if (_earKeeper.hears) {
+      _askUntil = DateTime.now().add(const Duration(seconds: 10));
+      return;
+    }
     final listen = _listener;
     if (listen == null) return;
     setState(() => _earListening = true);
@@ -4086,15 +4212,42 @@ class _HomeState extends State<_Home> {
                 '"부기야" 하고 부르면 대답하기',
                 style: type(20, w: FontWeight.w800),
               ),
-              subtitle: Text(
-                '부르면 "네, 부기예요!" 하고 대답해요. "물 먹었어", "걷고 있어", '
-                '"약 먹었어"처럼 말하면 미션과 약이 바로 기록돼요. 안드로이드는 화면을 끄거나 '
-                '다른 앱을 써도 알림 줄에 "부기가 듣고 있어요"가 뜨고 계속 들어요. '
-                '배터리를 더 쓰고, 일부 휴대폰은 들을 때마다 작은 소리가 나요.',
-                style: type(17, c: YaksonColor.secondary),
+              subtitle: ValueListenableBuilder(
+                valueListenable: _earNote,
+                builder: (context, note, _) => Text(
+                  [
+                    '부르면 "네, 부기예요!" 하고 대답해요. "물 먹었어", "걷고 있어", '
+                        '"약 먹었어"처럼 말하면 미션과 약이 바로 기록돼요.',
+                    if (_earKeeper.hears)
+                      '안드로이드는 빅스비처럼 휴대폰 안에서 듣고(소리를 밖으로 보내지 않아요), '
+                          '화면을 끄거나 다른 앱을 써도 알림 줄에 "부기가 듣고 있어요"가 뜨고 '
+                          '계속 들어요. 배터리를 조금 더 써요.',
+                    ?note,
+                  ].join(' '),
+                  style: type(17, c: YaksonColor.secondary),
+                ),
               ),
               value: _boogi.ear,
               onChanged: onEar,
+            ),
+            // The speech model waits for Wi-Fi, or did not come whole.
+            ValueListenableBuilder(
+              valueListenable: _earNote,
+              builder: (context, _, _) =>
+                  _boogi.ear &&
+                      (_earStart == EarStart.wifi || _earState == 'failed')
+                  ? Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: YaksonButton(
+                        '부기 귀 지금 받기 (데이터 약 75MB)',
+                        minHeight: 56,
+                        size: 18,
+                        background: YaksonColor.neutral,
+                        foreground: YaksonColor.primary,
+                        onPressed: () => unawaited(_keepEar(useData: true)),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,

@@ -499,6 +499,14 @@ void main() {
     expect(afterWakeWord('어 부귀야'), '');
     expect(afterWakeWord('오늘 날씨 좋다'), isNull);
     expect(afterWakeWord('어제 텔레비전에서 부기 봤어'), isNull);
+    // How the phone's own Korean model writes the call.
+    expect(afterWakeWord('붓기야'), '');
+    expect(afterWakeWord('붓기야. 물 먹었어'), '물 먹었어');
+    expect(afterWakeWord('부기하'), '');
+    expect(afterWakeWord('부기 물 한 잔 마셨어'), '물 한 잔 마셨어');
+    expect(afterWakeWord('붓기 빠졌어'), isNull);
+    expect(afterWakeWord('부기가 귀엽다'), isNull);
+    expect(afterWakeWord('붓기알을 누르고'), isNull);
     expect(parseVoice('약 봉지 찍어 줘'), VoiceCommand.scan);
     expect(topicMarker('처방전 사진 읽기'), '는');
     expect(topicMarker('부기 AI 대화'), '는');

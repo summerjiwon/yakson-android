@@ -8,50 +8,78 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.content.res.AssetManager
+import android.media.AudioFormat
+import android.media.AudioRecord
+import android.media.MediaRecorder
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
+import com.k2fsa.sherpa.onnx.FeatureConfig
+import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
+import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
+import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
+import com.k2fsa.sherpa.onnx.SileroVadModelConfig
+import com.k2fsa.sherpa.onnx.Vad
+import com.k2fsa.sherpa.onnx.VadModelConfig
+import kotlin.math.max
+import kotlin.math.min
 
 /**
- * Keeps the app's microphone while it is in the background, so "부기야"
- * listening goes on with the screen off or in another app. The ongoing
- * notification says so, and "그만 듣기" on it turns listening off.
+ * Listens for "부기야" on the phone itself, like a phone assistant: the
+ * microphone is read here, speech is found with a small voice detector and
+ * turned into words with a Korean model, and only the words go to the app.
+ * Nothing beeps and no sound leaves the phone. The ongoing notification
+ * keeps it going with the screen off; "그만 듣기" on it turns it off.
  */
 class EarService : Service() {
     private var wake: PowerManager.WakeLock? = null
+    private var worker: Thread? = null
+    private val main = Handler(Looper.getMainLooper())
+
+    @Volatile
+    private var running = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
             stopSelf()
-            onStoppedByPerson?.invoke()
+            main.post { onStoppedByPerson?.invoke() }
             return START_NOT_STICKY
         }
+        val ready = EarModel.ready(this)
         try {
-            val notification = notification()
+            val notification = notification(if (ready) null else 0)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                 startForeground(ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE)
             } else {
                 startForeground(ID, notification)
             }
         } catch (_: Exception) {
-            // Not allowed now (no microphone permission, or started from the
-            // background): listening stays on the home screen only.
+            // Not allowed now (no microphone permission, or not opened from
+            // the app): nothing listens.
             stopSelf()
-            onStoppedByPerson?.invoke()
+            tell("off")
             return START_NOT_STICKY
         }
         if (wake == null) {
-            // Short gaps between listening turns would otherwise let the
-            // phone fall asleep with the screen off.
+            // Short gaps would otherwise let the phone fall asleep with the
+            // screen off.
             val power = getSystemService(Context.POWER_SERVICE) as PowerManager
             wake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "boogi:ear").apply {
                 setReferenceCounted(false)
                 acquire()
             }
         }
-        running = true
+        if (worker?.isAlive != true) {
+            running = true
+            worker = Thread({ work() }, "boogi-ear").apply { start() }
+        }
         return START_NOT_STICKY
     }
 
@@ -63,12 +91,196 @@ class EarService : Service() {
 
     override fun onDestroy() {
         running = false
+        worker?.interrupt()
+        worker = null
         wake?.let { if (it.isHeld) it.release() }
         wake = null
+        tell("off")
         super.onDestroy()
     }
 
-    private fun notification(): Notification {
+    private fun work() {
+        if (!EarModel.ready(this)) {
+            tell("fetching", 0.0)
+            try {
+                var shown = -1
+                EarModel.fetch(this) { done ->
+                    val percent = (done * 100).toInt()
+                    if (percent != shown) {
+                        shown = percent
+                        tell("fetching", done)
+                        if (percent % 5 == 0) notify(notification(percent))
+                    }
+                }
+            } catch (_: Throwable) {
+                tell("failed")
+                main.post { stopSelf() }
+                return
+            }
+            notify(notification(null))
+        }
+        val engine = try {
+            Engine(assets, EarModel.dir(this).path)
+        } catch (_: Throwable) {
+            tell("failed")
+            main.post { stopSelf() }
+            return
+        }
+        try {
+            listen(engine)
+        } catch (_: Throwable) {
+            tell("failed")
+            main.post { stopSelf() }
+        } finally {
+            engine.release()
+        }
+    }
+
+    private fun listen(engine: Engine) {
+        val minBuffer = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+        val record = AudioRecord(
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            max(minBuffer, RATE),
+        )
+        if (record.state != AudioRecord.STATE_INITIALIZED) {
+            record.release()
+            error("no microphone")
+        }
+        record.startRecording()
+        tell("listening")
+        val chunk = ShortArray(WINDOW)
+        val samples = FloatArray(WINDOW)
+        // The last seconds of sound: the detector notices speech a moment
+        // after it starts, so a little from before is read with it.
+        val history = FloatArray(RATE * 12)
+        var heard = 0L
+        // Where the detector started counting; it is renewed now and then
+        // so its count never runs over.
+        var base = 0L
+        try {
+            while (running) {
+                var read = 0
+                while (read < WINDOW && running) {
+                    val n = record.read(chunk, read, WINDOW - read)
+                    if (n <= 0) break
+                    read += n
+                }
+                if (read < WINDOW) continue
+                // While 부기 talks, it hears silence instead of itself.
+                val quiet = muted || SystemClock.elapsedRealtime() < mutedUntil
+                for (i in 0 until WINDOW) {
+                    val sample = if (quiet) 0f else chunk[i] / 32768f
+                    samples[i] = sample
+                    history[((heard + i) % history.size).toInt()] = sample
+                }
+                heard += WINDOW
+                engine.vad.acceptWaveform(samples)
+                while (!engine.vad.empty()) {
+                    val segment = engine.vad.front()
+                    engine.vad.pop()
+                    val start = base + segment.start
+                    val from = max(start - BEFORE, heard - history.size + 1)
+                    val to = min(heard, start + segment.samples.size + AFTER)
+                    if (to - from < RATE / 5) continue
+                    val sound = FloatArray((to - from).toInt()) {
+                        history[((from + it) % history.size).toInt()]
+                    }
+                    val words = engine.hear(sound)
+                    if (words.isNotEmpty()) main.post { onHeard?.invoke(words) }
+                }
+                if (heard - base > RATE * 3600L * 12 && !engine.vad.isSpeechDetected()) {
+                    engine.renewVad()
+                    base = heard
+                }
+            }
+        } finally {
+            try {
+                record.stop()
+            } catch (_: IllegalStateException) {
+            }
+            record.release()
+        }
+    }
+
+    private class Engine(private val assets: AssetManager, dir: String) {
+        var vad = newVad()
+            private set
+
+        fun renewVad() {
+            vad.release()
+            vad = newVad()
+        }
+
+        private fun newVad() = Vad(
+            assets,
+            VadModelConfig(
+                sileroVadModelConfig = SileroVadModelConfig(
+                    model = "ear/silero_vad.onnx",
+                    threshold = 0.5f,
+                    minSilenceDuration = 0.5f,
+                    minSpeechDuration = 0.2f,
+                    windowSize = WINDOW,
+                    maxSpeechDuration = 10f,
+                ),
+                sampleRate = RATE,
+                numThreads = 1,
+            ),
+        )
+        private val recognizer = OfflineRecognizer(
+            null,
+            OfflineRecognizerConfig(
+                featConfig = FeatureConfig(RATE, 80, 0f),
+                modelConfig = OfflineModelConfig(
+                    transducer = OfflineTransducerModelConfig(
+                        encoder = "$dir/encoder.int8.onnx",
+                        decoder = "$dir/decoder.int8.onnx",
+                        joiner = "$dir/joiner.int8.onnx",
+                    ),
+                    tokens = "$dir/tokens.txt",
+                    numThreads = 2,
+                    modelType = "transducer",
+                ),
+                decodingMethod = "modified_beam_search",
+                maxActivePaths = 4,
+                hotwordsScore = 3.0f,
+            ),
+        )
+
+        /** The words in [sound], with "부기야" made easier to hear. */
+        fun hear(sound: FloatArray): String {
+            val stream = recognizer.createStream(HOTWORDS)
+            return try {
+                stream.acceptWaveform(sound + FloatArray(RATE * 3 / 10), RATE)
+                recognizer.decode(stream)
+                recognizer.getResult(stream).text.trim()
+            } finally {
+                stream.release()
+            }
+        }
+
+        fun release() {
+            vad.release()
+            recognizer.release()
+        }
+    }
+
+    private fun tell(state: String, progress: Double? = null) {
+        main.post { onState?.invoke(state, progress) }
+    }
+
+    private fun notify(notification: Notification) {
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        try {
+            manager.notify(ID, notification)
+        } catch (_: SecurityException) {
+        }
+    }
+
+    /** The ongoing notification; with [percent], while the model arrives. */
+    private fun notification(percent: Int?): Notification {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(CHANNEL, "부기야 듣기", NotificationManager.IMPORTANCE_LOW)
@@ -99,12 +311,18 @@ class EarService : Service() {
         val action = Notification.Action.Builder(0, "그만 듣기", stop).build()
         builder
             .setSmallIcon(R.drawable.ic_stat_ear)
-            .setContentTitle("부기가 듣고 있어요")
-            .setContentText("\"부기야\" 하고 부르면 대답해요")
             .setContentIntent(open)
             .setOngoing(true)
+            .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .addAction(action)
+        if (percent == null) {
+            builder.setContentTitle("부기가 듣고 있어요").setContentText("\"부기야\" 하고 부르면 대답해요")
+        } else {
+            builder.setContentTitle("부기가 귀를 준비하고 있어요")
+                .setContentText("처음 한 번만 받아요 (약 75MB)")
+                .setProgress(100, percent, false)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             builder.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         }
@@ -114,10 +332,25 @@ class EarService : Service() {
     companion object {
         private const val ID = 4401
         private const val CHANNEL = "boogi_ear"
+        private const val RATE = 16000
+        private const val WINDOW = 512
+        private const val BEFORE = RATE * 4 / 10
+        private const val AFTER = RATE / 5
+        private const val HOTWORDS = "▁부 기 야/▁부 기 아"
         const val STOP = "com.yaksoncare.yakson_care.EAR_STOP"
 
+        /** Set while 부기 talks, so it does not hear itself. */
         @Volatile
-        var running = false
+        var muted = false
+
+        @Volatile
+        var mutedUntil = 0L
+
+        /** Set by [MainActivity] to pass what was heard to the app. */
+        var onHeard: ((String) -> Unit)? = null
+
+        /** "fetching" (with progress), "listening", "failed" or "off". */
+        var onState: ((String, Double?) -> Unit)? = null
 
         /** Set by [MainActivity] to tell the app "그만 듣기" was pressed. */
         var onStoppedByPerson: (() -> Unit)? = null

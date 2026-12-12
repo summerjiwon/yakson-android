@@ -1,10 +1,27 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Keeps "부기야" listening allowed while the app is in the background.
-/// On Android this is a quiet ongoing notification ("부기가 듣고 있어요")
-/// that lets the app keep the microphone; elsewhere nothing is kept and
-/// listening pauses while the app is put away.
+/// How starting "부기야" listening went.
+enum EarStart {
+  /// Listening (or getting its speech model ready first).
+  started,
+
+  /// The speech model (about 75MB) is still to come and the phone is on
+  /// mobile data: it waits for Wi-Fi unless asked to use data.
+  wifi,
+
+  /// The microphone is not allowed.
+  denied,
+
+  /// This phone cannot listen this way.
+  off,
+}
+
+/// Listens for "부기야" on the phone itself, like a phone assistant. On
+/// Android a Korean speech model runs on the phone with a quiet ongoing
+/// notification ("부기가 듣고 있어요"), so nothing beeps and it goes on with
+/// the screen off. Elsewhere nothing is kept, and the app listens with the
+/// phone's speech recognizer while the home screen is open.
 abstract class EarKeeper {
   /// The keeper of this phone.
   factory EarKeeper.platform() =>
@@ -12,47 +29,94 @@ abstract class EarKeeper {
       ? AndroidEarKeeper()
       : const NoEarKeeper();
 
-  /// Starts keeping. True when listening can go on in the background.
-  Future<bool> start();
+  /// Whether this keeper hears by itself and passes the words on
+  /// ([onHeard]) instead of the app listening.
+  bool get hears;
 
-  /// Stops keeping and takes the notification away.
+  /// Starts listening; [useData] lets the speech model come over mobile
+  /// data.
+  Future<EarStart> start({bool useData = false});
+
+  /// Stops listening and takes the notification away.
   Future<void> stop();
+
+  /// Stops hearing while 부기 talks, so it does not hear itself.
+  Future<void> quiet(bool quiet);
 
   /// Called when the person stopped listening from the notification.
   set onStopped(VoidCallback? callback);
+
+  /// Called with the words of each thing said.
+  set onHeard(ValueChanged<String>? callback);
+
+  /// Called with "fetching" (and how much of the model has come, 0..1),
+  /// "listening", "failed" or "off".
+  set onState(void Function(String state, double? progress)? callback);
 }
 
-/// Phones where the app cannot listen in the background.
+/// Phones where the app listens with the speech recognizer instead.
 class NoEarKeeper implements EarKeeper {
   const NoEarKeeper();
 
   @override
-  Future<bool> start() async => false;
+  bool get hears => false;
+
+  @override
+  Future<EarStart> start({bool useData = false}) async => EarStart.off;
 
   @override
   Future<void> stop() async {}
 
   @override
+  Future<void> quiet(bool quiet) async {}
+
+  @override
   set onStopped(VoidCallback? callback) {}
+
+  @override
+  set onHeard(ValueChanged<String>? callback) {}
+
+  @override
+  set onState(void Function(String state, double? progress)? callback) {}
 }
 
-/// A foreground service of the microphone type (MainActivity, EarService).
+/// A foreground service of the microphone type with sherpa-onnx
+/// (MainActivity, EarService, EarModel).
 class AndroidEarKeeper implements EarKeeper {
   AndroidEarKeeper() {
     _channel.setMethodCallHandler((call) async {
-      if (call.method == 'stopped') _onStopped?.call();
+      switch (call.method) {
+        case 'stopped':
+          _onStopped?.call();
+        case 'heard':
+          if (call.arguments case final String words) _onHeard?.call(words);
+        case 'state':
+          final args = call.arguments as Map<Object?, Object?>;
+          _onState?.call(
+            args['state'] as String? ?? 'off',
+            (args['progress'] as num?)?.toDouble(),
+          );
+      }
     });
   }
 
   static const _channel = MethodChannel('yaksoncare/ear');
   VoidCallback? _onStopped;
+  ValueChanged<String>? _onHeard;
+  void Function(String state, double? progress)? _onState;
 
   @override
-  Future<bool> start() async {
+  bool get hears => true;
+
+  @override
+  Future<EarStart> start({bool useData = false}) async {
     try {
-      return await _channel.invokeMethod<bool>('start') ?? false;
+      final started = await _channel.invokeMethod<String>('start', {
+        'useData': useData,
+      });
+      return EarStart.values.asNameMap()[started] ?? EarStart.off;
     } on Object {
-      return false;
+      return EarStart.off;
     }
   }
 
@@ -66,5 +130,21 @@ class AndroidEarKeeper implements EarKeeper {
   }
 
   @override
+  Future<void> quiet(bool quiet) async {
+    try {
+      await _channel.invokeMethod<void>('quiet', quiet);
+    } on Object {
+      // Not listening.
+    }
+  }
+
+  @override
   set onStopped(VoidCallback? callback) => _onStopped = callback;
+
+  @override
+  set onHeard(ValueChanged<String>? callback) => _onHeard = callback;
+
+  @override
+  set onState(void Function(String state, double? progress)? callback) =>
+      _onState = callback;
 }

@@ -56,6 +56,8 @@ android {
         release {
             signingConfig = signingConfigs.findByName("upload")
                 ?: signingConfigs.getByName("debug")
+            // The speech engine reads its settings by name from native code.
+            proguardFiles("proguard-rules.pro")
         }
     }
 }
@@ -66,4 +68,7 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
+    // sherpa-onnx 1.13.8 (Apache-2.0): on-phone speech recognition for
+    // "부기야". Its native libraries are in src/main/jniLibs.
+    implementation(files("libs/sherpa-onnx-1.13.8.jar"))
 }

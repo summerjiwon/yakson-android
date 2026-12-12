@@ -9,7 +9,7 @@ import 'ranking.dart';
 
 /// This copy of the app, sent with research records so a problem can be
 /// traced to a version. Kept the same as pubspec.yaml (a test checks it).
-const appVersion = '0.2.8';
+const appVersion = '0.2.9';
 
 /// Answers that describe a participant, stored by id and shown in Korean.
 const labAgeBands = {

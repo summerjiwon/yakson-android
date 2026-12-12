@@ -135,13 +135,24 @@ int? voiceAmount(String heard, VoiceCommand action) {
   }
 }
 
+/// "부기야" as speech recognizers write it: 부기야, 북이야, 부귀야, 뿌기야, and
+/// from the phone's own Korean model also 붓기야, 부기하 or 브끼야. A word
+/// right after it ("부기가", "부기를") means it was talked about, not called.
+final _wakeWord = RegExp(
+  r'(부\s*기|북\s*이|부\s*귀|뿌\s*기|붓\s*기|부\s*끼|브\s*끼)\s*'
+  r'(야|아|하|씨|님)?(?![가는를을도랑의와과한에께])',
+);
+
 /// What was said after "부기야", or null when 부기 was not called.
-/// Speech recognizers also write the name as 북이야, 부귀야 or 뿌기야.
 String? afterWakeWord(String heard) {
-  final call = RegExp(
-    r'(부\s*기|북\s*이|부\s*귀|뿌\s*기)\s*(야|아|씨|님)?',
-  ).firstMatch(heard);
+  final call = _wakeWord.firstMatch(heard);
   if (call == null || call.start > 6) return null;
+  // Heard as 붓기 or 브끼 it is a call only with 야 ("붓기야"), not
+  // "붓기 빠졌어".
+  final name = call[1]!.replaceAll(RegExp(r'\s'), '');
+  if (call[2] == null && const {'붓기', '부끼', '브끼'}.contains(name)) {
+    return null;
+  }
   return heard
       .substring(call.end)
       .replaceFirst(RegExp(r'^[\s,.!?~]+'), '')

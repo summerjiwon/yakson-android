@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,6 +14,7 @@ import 'package:yakson_care/ai.dart';
 import 'package:yakson_care/boogi.dart';
 import 'package:yakson_care/dose.dart';
 import 'package:yakson_care/ear_keeper.dart';
+import 'package:yakson_care/extras_ui.dart';
 import 'package:yakson_care/family_care.dart';
 import 'package:yakson_care/family_ui.dart';
 import 'package:yakson_care/health.dart';
@@ -155,6 +157,8 @@ void main() {
   setUp(heard.clear);
   var ears = FakeEarKeeper();
   setUp(() => ears = FakeEarKeeper());
+  var listened = 0;
+  setUp(() => listened = 0);
   final requests = <http.Request>[];
   setUp(requests.clear);
   var answer = (http.Request request) async => gemini('');
@@ -209,6 +213,7 @@ void main() {
         reminders: reminders,
         earKeeper: ears,
         listen: (onWords) async {
+          listened++;
           if (heard.isEmpty) return null;
           final words = heard.removeAt(0);
           onWords(words);
@@ -1210,10 +1215,47 @@ void main() {
     expect(spoken, hasLength(1), reason: 'the line left is the one just read');
   });
 
-  testWidgets('in the background "부기야" is still heard', (tester) async {
+  testWidgets('부기 hears "부기야" by itself, without the beeping recognizer', (
+    tester,
+  ) async {
+    ears = FakeEarKeeper(hears: true);
     final prefs = await oneMedicine();
     await open(tester);
     expect(ears.starts, greaterThan(0));
+    await tester.pump(const Duration(seconds: 5));
+    expect(
+      listened,
+      0,
+      reason: 'the speech recognizer is not used over and over',
+    );
+    spoken.clear();
+
+    // Talk that does not call 부기 is let go.
+    ears.hear('오늘 날씨 좋다');
+    await tester.pumpAndSettle();
+    expect(spoken, isEmpty);
+
+    // "부기야", as the Korean model writes it; then the request.
+    ears.hear('붓기야');
+    await tester.pumpAndSettle();
+    expect(spoken, ['네, 부기예요!']);
+    expect(ears.quiets, containsAllInOrder([true, false]));
+    expect(find.byType(VoiceSheet), findsOneWidget);
+    ears.hear('산책 왔어');
+    await tester.pumpAndSettle();
+    expect(find.byType(VoiceSheet), findsNothing);
+    expect((await prefs.read()).health.on(now).walk, 10);
+
+    ears.hear('부기야 물 먹었어');
+    await tester.pumpAndSettle();
+    expect((await prefs.read()).health.on(now).water, 1);
+    expect(listened, 0);
+  });
+
+  testWidgets('in the background "부기야" is still heard', (tester) async {
+    ears = FakeEarKeeper(hears: true);
+    final prefs = await oneMedicine();
+    await open(tester);
     for (final state in [
       AppLifecycleState.inactive,
       AppLifecycleState.hidden,
@@ -1224,23 +1266,23 @@ void main() {
     await tester.pump();
     spoken.clear();
 
-    heard
-      ..add('부기야')
-      ..add('물 먹었어');
-    await hearAll(tester);
-    expect(spoken.first, '네, 부기예요!');
+    ears.hear('부기야');
+    await tester.pumpAndSettle();
+    expect(spoken, ['네, 부기예요!']);
+    ears.hear('물 먹었어');
+    await tester.pumpAndSettle();
     expect((await prefs.read()).health.on(now).water, 1);
 
-    heard.add('부기야 약 먹었어');
-    await hearAll(tester);
+    ears.hear('부기야 약 먹었어');
+    await tester.pumpAndSettle();
     expect(
       (await prefs.read()).book.onDay(now).single.status(now),
       DoseStatus.taken,
     );
 
     // What needs the screen waits for the app to be opened.
-    heard.add('부기야 오늘 약 보여 줘');
-    await hearAll(tester);
+    ears.hear('부기야 오늘 약 보여 줘');
+    await tester.pumpAndSettle();
     expect(spoken.last, '알겠어요. 휴대폰에서 부기를 열면 바로 해 드릴게요.');
     for (final state in [
       AppLifecycleState.hidden,
@@ -1256,6 +1298,23 @@ void main() {
     ears.stopped!();
     await tester.pumpAndSettle();
     expect((await prefs.read()).boogi.ear, isFalse);
+  });
+
+  testWidgets('the speech model waits for Wi-Fi unless data is chosen', (
+    tester,
+  ) async {
+    ears = FakeEarKeeper(hears: true)..answer = EarStart.wifi;
+    await open(tester);
+    await tap(tester, '내 약통');
+    await tap(tester, '설정');
+    await reveal(tester, find.textContaining('와이파이에 연결되면 부기 귀'));
+    expect(find.textContaining('와이파이에 연결되면 부기 귀'), findsOneWidget);
+    ears.answer = EarStart.started;
+    await tap(tester, '부기 귀 지금 받기 (데이터 약 75MB)');
+    expect(ears.usedData, isTrue);
+    ears.state!('fetching', .4);
+    await tester.pump();
+    expect(find.textContaining('부기 귀를 받는 중이에요 (40%)'), findsOneWidget);
   });
 
   testWidgets('the stage keeps time, changes place and offers the camera', (
@@ -2118,21 +2177,48 @@ void main() {
   });
 }
 
-/// Stands in for the Android notification that keeps the microphone.
+/// Stands in for the phone's own listening (the Android notification
+/// service with its speech model).
 class FakeEarKeeper implements EarKeeper {
-  int starts = 0;
-  int stops = 0;
-  VoidCallback? stopped;
+  FakeEarKeeper({this.hears = false});
 
   @override
-  Future<bool> start() async {
+  final bool hears;
+  EarStart answer = EarStart.started;
+  int starts = 0;
+  int stops = 0;
+  bool usedData = false;
+  final quiets = <bool>[];
+  VoidCallback? stopped;
+  ValueChanged<String>? heard;
+  void Function(String state, double? progress)? state;
+
+  /// Something said near the phone.
+  void hear(String words) => heard?.call(words);
+
+  @override
+  Future<EarStart> start({bool useData = false}) async {
     starts++;
-    return true;
+    usedData = usedData || useData;
+    if (hears && answer == EarStart.started) {
+      scheduleMicrotask(() => state?.call('listening', null));
+    }
+    return answer;
   }
 
   @override
   Future<void> stop() async => stops++;
 
   @override
+  Future<void> quiet(bool quiet) async => quiets.add(quiet);
+
+  @override
   set onStopped(VoidCallback? callback) => stopped = callback;
+
+  @override
+  set onHeard(ValueChanged<String>? callback) => heard = callback;
+
+  @override
+  set onState(void Function(String state, double? progress)? callback) =>
+      state = callback;
 }

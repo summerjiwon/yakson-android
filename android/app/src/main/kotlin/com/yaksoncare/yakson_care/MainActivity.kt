@@ -6,14 +6,15 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
+import android.os.SystemClock
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 
 class MainActivity : FlutterActivity() {
     private var ear: MethodChannel? = null
+    private var earAsked: MethodChannel.Result? = null
+    private var earUseData = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -21,16 +22,41 @@ class MainActivity : FlutterActivity() {
         ear = earChannel
         earChannel.setMethodCallHandler { call, result ->
             when (call.method) {
-                "start" -> result.success(startEar())
+                "start" -> {
+                    val useData = call.argument<Boolean>("useData") ?: false
+                    val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+                        PackageManager.PERMISSION_GRANTED
+                    when {
+                        granted -> result.success(startEar(useData))
+                        earAsked != null -> result.success("denied")
+                        else -> {
+                            // The microphone is asked for once, then listening
+                            // starts if it was allowed.
+                            earAsked = result
+                            earUseData = useData
+                            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), EAR_PERMISSION)
+                        }
+                    }
+                }
                 "stop" -> {
                     stopEar()
                     result.success(null)
                 }
+                "quiet" -> {
+                    val quiet = call.arguments as? Boolean ?: false
+                    EarService.muted = quiet
+                    // A moment more after 부기 stops, for the echo of its voice.
+                    if (!quiet) EarService.mutedUntil = SystemClock.elapsedRealtime() + 700
+                    result.success(null)
+                }
+                "ready" -> result.success(EarModel.ready(this))
                 else -> result.notImplemented()
             }
         }
-        EarService.onStoppedByPerson = {
-            Handler(Looper.getMainLooper()).post { ear?.invokeMethod("stopped", null) }
+        EarService.onStoppedByPerson = { ear?.invokeMethod("stopped", null) }
+        EarService.onHeard = { words -> ear?.invokeMethod("heard", words) }
+        EarService.onState = { state, progress ->
+            ear?.invokeMethod("state", mapOf("state" to state, "progress" to progress))
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "yaksoncare/phone")
             .setMethodCallHandler { call, result ->
@@ -54,11 +80,14 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    /** Starts the "부기야" listening notification; false when not allowed. */
-    private fun startEar(): Boolean {
-        val granted = checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!granted) return false
+    /**
+     * Starts listening for "부기야": "started", or "wifi" when the speech
+     * model still has to come and the phone is on mobile data ([useData]
+     * says to use it anyway), or "off" when the phone does not allow it.
+     */
+    private fun startEar(useData: Boolean): String {
+        if (!earSupported) return "off"
+        if (!EarModel.ready(this) && !useData && EarModel.metered(this)) return "wifi"
         return try {
             val intent = Intent(this, EarService::class.java)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -66,10 +95,23 @@ class MainActivity : FlutterActivity() {
             } else {
                 startService(intent)
             }
-            true
+            "started"
         } catch (_: Exception) {
-            false
+            "off"
         }
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != EAR_PERMISSION) return
+        val asked = earAsked ?: return
+        earAsked = null
+        val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        asked.success(if (granted) startEar(earUseData) else "denied")
     }
 
     private fun stopEar() {
@@ -80,11 +122,18 @@ class MainActivity : FlutterActivity() {
         // The listening lives only as long as the app does.
         if (isFinishing) stopEar()
         EarService.onStoppedByPerson = null
+        EarService.onHeard = null
+        EarService.onState = null
         ear = null
         super.onDestroy()
     }
 
     private companion object {
+        const val EAR_PERMISSION = 4402
+
+        /** The speech engine is built for ARM phones only. */
+        val earSupported = Build.SUPPORTED_ABIS.any { it == "arm64-v8a" || it == "armeabi-v7a" }
+
         val phoneNumber = Regex("""\+?[0-9]{7,15}""")
     }
 }
