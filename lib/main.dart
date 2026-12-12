@@ -15,6 +15,7 @@ import 'ai.dart';
 import 'boogi.dart';
 import 'boogi_ui.dart';
 import 'dose.dart';
+import 'ear_keeper.dart';
 import 'extras_ui.dart';
 import 'family_care.dart';
 import 'family_device.dart';
@@ -67,6 +68,7 @@ class YaksonApp extends StatelessWidget {
     this.careClient,
     this.voiceNotes,
     this.locate,
+    this.earKeeper,
   });
 
   final DateTime Function() now;
@@ -100,6 +102,9 @@ class YaksonApp extends StatelessWidget {
 
   /// Reads where the phone is, for the outing quest.
   final Locate? locate;
+
+  /// Keeps "부기야" listening in the background. Defaults to the phone's.
+  final EarKeeper? earKeeper;
 
   @override
   Widget build(BuildContext context) => _TextSizeHost(
@@ -160,6 +165,7 @@ class YaksonApp extends StatelessWidget {
         careClient: careClient,
         voiceNotes: voiceNotes,
         locate: locate,
+        earKeeper: earKeeper,
       ),
     ),
   );
@@ -222,6 +228,7 @@ class _Home extends StatefulWidget {
     required this.careClient,
     required this.voiceNotes,
     required this.locate,
+    required this.earKeeper,
   });
 
   final DateTime Function() now;
@@ -237,6 +244,7 @@ class _Home extends StatefulWidget {
   final http.Client? careClient;
   final VoiceNoteDevice? voiceNotes;
   final Locate? locate;
+  final EarKeeper? earKeeper;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -287,6 +295,15 @@ class _HomeState extends State<_Home> {
   Timer? _greetingTimer;
   bool _earListening = false;
   bool _resumed = true;
+
+  /// Keeps "부기야" heard while the app is in the background (Android).
+  late final EarKeeper _earKeeper = widget.earKeeper ?? EarKeeper.platform();
+  bool _earKept = false;
+  bool _earStarting = false;
+
+  /// What was asked from the background that needs the screen, done when
+  /// the app is opened.
+  Future<void> Function()? _onReturn;
 
   /// Bumped on every setState, so pages pushed over the home (오늘 약, the
   /// coins) rebuild with it.
@@ -340,11 +357,16 @@ class _HomeState extends State<_Home> {
   void initState() {
     super.initState();
     _clock = Timer.periodic(const Duration(seconds: 15), (_) => _refresh());
+    _earKeeper.onStopped = _earStoppedOutside;
     _lifecycle = AppLifecycleListener(
       onHide: () {
         _resumed = false;
-        _earTimer?.cancel();
-        unawaited(_device?.stop());
+        // With the notification on, "부기야" is still heard in the
+        // background; otherwise listening stops with the app.
+        if (!(_earKept && _boogi.ear)) {
+          _earTimer?.cancel();
+          unawaited(_device?.stop());
+        }
         // 부기 stops talking when the app is put away.
         _speakTurn++;
         _speaking = false;
@@ -355,8 +377,13 @@ class _HomeState extends State<_Home> {
         _earNext();
         _refresh();
         unawaited(_openedLab());
+        unawaited(_keepEar(again: true));
+        final asked = _onReturn;
+        _onReturn = null;
         if (_awayForTask) {
           _awayForTask = false;
+        } else if (asked != null) {
+          unawaited(asked());
         } else {
           _listenOnOpen();
         }
@@ -371,12 +398,16 @@ class _HomeState extends State<_Home> {
   void _refresh() {
     if (!_loaded || !mounted) return;
     setState(() {});
-    _callWhenDue();
     unawaited(_syncReminders());
-    unawaited(_pushRank());
-    unawaited(_readWeather());
     unawaited(_syncCare());
     unawaited(_syncLab());
+    // The rest is for someone looking at the app. In the background (where
+    // the app only stays awake to hear "부기야") the phone's own alarm
+    // rings 부기's call, and attendance waits for the app to be opened.
+    if (!_resumed) return;
+    _callWhenDue();
+    unawaited(_pushRank());
+    unawaited(_readWeather());
     unawaited(_attendToday());
     unawaited(_checkOuting());
   }
@@ -406,7 +437,8 @@ class _HomeState extends State<_Home> {
     _greetingTimer = Timer(const Duration(seconds: 12), () {
       if (mounted) setState(() => _greeting = null);
     });
-    if (!_dialogOpen && _recordable(now).isEmpty) {
+    // On the home screen the stage reads it, in front of its line.
+    if (!_dialogOpen && _recordable(now).isEmpty && (_family || _tab != 0)) {
       unawaited(_speak(thanks.text));
     }
   }
@@ -933,6 +965,8 @@ class _HomeState extends State<_Home> {
     _earTimer?.cancel();
     _greetingTimer?.cancel();
     unawaited(_device?.stop());
+    _earKeeper.onStopped = null;
+    if (_earKept) unawaited(_earKeeper.stop());
     super.dispose();
   }
 
@@ -1065,6 +1099,7 @@ class _HomeState extends State<_Home> {
           _openedByCall(how);
       }
       _earNext();
+      unawaited(_keepEar());
     } on DamagedSection catch (error) {
       if (mounted) setState(() => _damaged = error.section);
     } on Object {
@@ -1103,19 +1138,88 @@ class _HomeState extends State<_Home> {
 
   /// Reads [text] aloud. The stage shows a line the app has just said, so
   /// a line is read once, not twice; one 부기 says again on its own
-  /// ([repeat]) waits a couple of minutes before it is read again.
+  /// ([repeat]) waits a couple of minutes before it is read again. Words
+  /// just read as part of another line are not read again: when the day's
+  /// thanks comes in front of the line 부기 is saying, only the thanks is
+  /// added, after it.
   Future<void> _speak(String text, {bool repeat = false}) async {
     if (!_boogi.voice || text.trim().isEmpty) return;
     if (repeat && text == _quiet) return;
+    // In the background 부기 only answers when it is called.
+    if (repeat && !_resumed) return;
     final now = DateTime.now();
-    final last = _saidAt[text];
     final gap = repeat
         ? const Duration(minutes: 2)
         : const Duration(seconds: 3);
-    if (last != null && now.difference(last) < gap) return;
-    _saidAt[text] = now;
+    final line = text.trim();
+    final rest = _unsaid(line, now, gap);
+    if (rest == null) return;
+    _saidAt[line] = now;
     if (_saidAt.length > 100) _saidAt.remove(_saidAt.keys.first);
-    await _speakNow(text, _settings.voice);
+    if (rest != line) await _afterSpeaking();
+    if (!mounted) return;
+    await _speakNow(rest, _settings.voice);
+  }
+
+  /// What is left to read of [line] after what was read in the last [gap]:
+  /// nothing when it was just read, alone or inside a longer line; without
+  /// its first or last sentences when they were.
+  String? _unsaid(String line, DateTime now, Duration gap) {
+    var from = 0;
+    var to = line.length;
+    bool space(int at) => at >= 0 && at < line.length && line[at] == ' ';
+    for (final MapEntry(key: said, value: at) in _saidAt.entries) {
+      if (now.difference(at) >= gap) continue;
+      if (said == line) return null;
+      if (said.length > line.length &&
+          (said.endsWith(' $line') || said.startsWith('$line '))) {
+        return null;
+      }
+      if (said.length < 8 || said.length >= line.length) continue;
+      if (line.endsWith(said) && space(line.length - said.length - 1)) {
+        to = min(to, line.length - said.length);
+      } else if (line.startsWith(said) && space(said.length)) {
+        from = max(from, said.length);
+      }
+    }
+    final rest = from < to ? line.substring(from, to).trim() : '';
+    return rest.isEmpty ? null : rest;
+  }
+
+  /// Waits (up to 15 seconds) for 부기 to finish what it is saying.
+  Future<void> _afterSpeaking() async {
+    for (var i = 0; i < 150 && _speaking && mounted; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+  }
+
+  /// Starts (or, [again], restarts) the background "부기야" listening while
+  /// it is on, and stops it when it is turned off.
+  Future<void> _keepEar({bool again = false}) async {
+    if (!_loaded || !mounted) return;
+    if (!_boogi.ear) {
+      if (_earKept) {
+        _earKept = false;
+        await _earKeeper.stop();
+      }
+      return;
+    }
+    if ((_earKept && !again) || _earStarting || !_resumed) return;
+    _earStarting = true;
+    try {
+      _earKept = await _earKeeper.start();
+    } finally {
+      _earStarting = false;
+    }
+  }
+
+  /// "그만 듣기" on the notification turns "부기야" listening off.
+  void _earStoppedOutside() {
+    _earKept = false;
+    if (!mounted) return;
+    _earTimer?.cancel();
+    if (!_resumed) unawaited(_device?.stop());
+    unawaited(_saveBoogi(_boogi.copyWith(ear: false)));
   }
 
   /// Reads [text] in [voice] and returns when it has been read out, so
@@ -2300,17 +2404,18 @@ class _HomeState extends State<_Home> {
     unawaited(_voice());
   }
 
-  bool get _earReady =>
-      _loaded &&
-      mounted &&
-      _boogi.ear &&
-      _resumed &&
-      !_family &&
-      _tab == 0 &&
-      !_dialogOpen &&
-      !_speaking &&
-      !_awayForTask &&
-      ModalRoute.of(context)?.isCurrent != false;
+  /// Whether "부기야" is listened for now: on the home screen, or in the
+  /// background while the notification keeps the microphone.
+  bool get _earReady {
+    if (!_loaded || !mounted || !_boogi.ear || _speaking || _awayForTask) {
+      return false;
+    }
+    if (!_resumed) return _earKept;
+    return !_family &&
+        _tab == 0 &&
+        !_dialogOpen &&
+        ModalRoute.of(context)?.isCurrent != false;
+  }
 
   /// Listens again after [wait] while "부기야" listening is on.
   void _earNext([Duration wait = const Duration(milliseconds: 700)]) {
@@ -2332,12 +2437,12 @@ class _HomeState extends State<_Home> {
     }
     if (!mounted) return;
     setState(() => _earListening = false);
+    // Once the microphone is allowed, listening can go on in the background.
+    if (_resumed) unawaited(_keepEar());
     final request = heard == null ? null : afterWakeWord(heard);
     if (request != null && _boogi.ear) {
       if (request.isEmpty) {
-        _say(BoogiLine(BoogiArt.hello.asset, '네! 말씀하세요.'), aloud: false);
-        await _speak('네! 말씀하세요.');
-        if (mounted) await _voice();
+        await _answerCall();
       } else {
         await _command(request);
       }
@@ -2347,6 +2452,30 @@ class _HomeState extends State<_Home> {
           ? const Duration(seconds: 1)
           : const Duration(milliseconds: 400),
     );
+  }
+
+  static const _here = '네, 부기예요!';
+
+  /// 부기 answers its name, then hears the request: with the words shown on
+  /// the screen, or straight away when the app is in the background.
+  Future<void> _answerCall() async {
+    _say(BoogiLine(BoogiArt.hello.asset, _here), aloud: false);
+    await _speak(_here);
+    if (!mounted) return;
+    if (_resumed) return _voice();
+    final listen = _listener;
+    if (listen == null) return;
+    setState(() => _earListening = true);
+    String? heard;
+    try {
+      heard = await listen((_) {});
+    } on Object {
+      heard = null;
+    }
+    if (!mounted) return;
+    setState(() => _earListening = false);
+    if (heard == null || heard.trim().isEmpty) return;
+    await _command(afterWakeWord(heard) ?? heard);
   }
 
   Future<void> _voice() async {
@@ -2421,16 +2550,42 @@ class _HomeState extends State<_Home> {
   Future<void> _command(String heard) async {
     var action = parseVoice(heard);
     String? reply;
-    int? amount;
-    // An emergency is never left waiting on the network.
-    if (action != VoiceCommand.emergency) {
+    var amount = voiceAmount(heard, action);
+    // Clear requests are done at once: an emergency is never left waiting
+    // on the network, and "약 먹었어", "물 먹었어", "걷고 있어" count
+    // right away. 부기 AI reads the rest.
+    final plain = switch (action) {
+      VoiceCommand.emergency ||
+      VoiceCommand.water ||
+      VoiceCommand.walk ||
+      VoiceCommand.unsure ||
+      VoiceCommand.notYet => true,
+      VoiceCommand.taken => heard.contains('약'),
+      _ => false,
+    };
+    if (!plain) {
       if (await _understand(heard, ask: action == VoiceCommand.chat)
           case final Assist assist) {
         action = VoiceCommand.values.asNameMap()[assist.action] ?? action;
         reply = assist.reply.isEmpty ? null : assist.reply;
-        amount = assist.amount;
+        amount = assist.amount ?? amount;
       }
       if (!mounted) return;
+    }
+    // From the background, what needs the screen waits for the app to be
+    // opened; doses, water and walks are counted right away.
+    if (!_resumed &&
+        switch (action) {
+          VoiceCommand.today ||
+          VoiceCommand.coins ||
+          VoiceCommand.scan ||
+          VoiceCommand.unwell ||
+          VoiceCommand.callGuardian => true,
+          _ => false,
+        }) {
+      _onReturn = () => _command(heard);
+      _say(BoogiLine(BoogiArt.hello.asset, '알겠어요. 휴대폰에서 부기를 열면 바로 해 드릴게요.'));
+      return;
     }
     final now = widget.now();
     final due = _recordable(now);
@@ -2445,18 +2600,12 @@ class _HomeState extends State<_Home> {
             '지금 기록할 약이 없어요. 약 시간 한 시간 전부터 두 시간 뒤까지 기록할 수 있어요.',
           ),
         );
+      // Said aloud, it counts for all the medicines of that time; 부기
+      // names them back.
       case VoiceCommand.taken:
-        if (group.length == 1) {
-          await _apply(group, _Answer.taken, via: 'voice');
-        } else {
-          await _record(group, via: 'voice');
-        }
+        await _apply(group, _Answer.taken, via: 'voice');
       case VoiceCommand.unsure:
-        if (group.length == 1) {
-          await _apply(group, _Answer.unsure, via: 'voice');
-        } else {
-          await _record(group, via: 'voice');
-        }
+        await _apply(group, _Answer.unsure, via: 'voice');
       case VoiceCommand.notYet:
         _say(
           BoogiLine(BoogiArt.hello.asset, '괜찮아요. 물과 함께 드시고 "약 먹었어"라고 말씀해 주세요.'),
@@ -2493,35 +2642,38 @@ class _HomeState extends State<_Home> {
             detail: heard.trim().characters.take(30).toString(),
           ),
         );
-        unawaited(_speak('119에 전화할까요?'));
-        if (await _ask(
-              '119에 전화할까요?',
-              '"$heard"라고 들었어요. 위급하면 바로 119에 전화하세요.',
-              '119 전화',
-            ) &&
-            mounted) {
-          await _call(_emergencyNumber);
+        if (!_resumed) {
+          _onReturn = () => _offer119(heard);
+          _say(
+            BoogiLine(
+              BoogiArt.confused.asset,
+              '가족에게 알렸어요. 위급하면 바로 119에 전화하세요.',
+            ),
+          );
+          return;
         }
+        await _offer119(heard);
       case VoiceCommand.unwell:
         await _checkSymptoms();
       case VoiceCommand.callGuardian:
         _guardianAction();
       case VoiceCommand.water:
-        final cups = (amount ?? 1).clamp(1, 5);
-        final said = const ['한', '두', '세', '네', '다섯'][cups - 1];
+        final cups = (amount ?? 1).clamp(1, 6);
+        final said = const ['한', '두', '세', '네', '다섯', '여섯'][cups - 1];
         await _addHealth(
           (day) => day.copyWith(water: min(day.water + cups, 20)),
           (day) => '물 $said 잔 기록했어요. 오늘 ${day.water}컵이에요.',
         );
-      case VoiceCommand.walk when amount != null && amount > 0:
-        final minutes = amount.clamp(1, 300);
+      // Without minutes, a walk counts as the quest's 10 minutes.
+      case VoiceCommand.walk:
+        final minutes = (amount != null && amount > 0 ? amount : 10).clamp(
+          1,
+          300,
+        );
         await _addHealth(
           (day) => day.copyWith(walk: min(day.walk + minutes, 300)),
           (day) => '잘하셨어요! 오늘 ${day.walk}분 걸었어요.',
         );
-      case VoiceCommand.walk:
-        setState(() => _tab = 2);
-        _say(BoogiLine(BoogiArt.cheer.asset, '잘하셨어요! 건강 탭에서 걸은 시간을 눌러 주세요.'));
       case VoiceCommand.attend:
         await _attend();
       case VoiceCommand.feed:
@@ -2576,6 +2728,19 @@ class _HomeState extends State<_Home> {
             ),
           );
         }
+    }
+  }
+
+  /// Asks whether to call 119, after hearing [heard].
+  Future<void> _offer119(String heard) async {
+    unawaited(_speak('119에 전화할까요?'));
+    if (await _ask(
+          '119에 전화할까요?',
+          '"$heard"라고 들었어요. 위급하면 바로 119에 전화하세요.',
+          '119 전화',
+        ) &&
+        mounted) {
+      await _call(_emergencyNumber);
     }
   }
 
@@ -3675,6 +3840,7 @@ class _HomeState extends State<_Home> {
                 await _saveBoogi(_boogi.copyWith(ear: on));
                 if (context.mounted) refresh(() {});
                 _earNext();
+                await _keepEar();
               },
               onWeather: (on) async {
                 await _saveSettings(_settings.copyWith(weather: on));
@@ -3921,8 +4087,10 @@ class _HomeState extends State<_Home> {
                 style: type(20, w: FontWeight.w800),
               ),
               subtitle: Text(
-                '홈 화면이 켜져 있는 동안 계속 들어요. 손대지 않고 "부기야, 약 먹었어"처럼 '
-                '말하면 돼요. 배터리를 더 쓰고, 일부 휴대폰은 들을 때마다 작은 소리가 나요.',
+                '부르면 "네, 부기예요!" 하고 대답해요. "물 먹었어", "걷고 있어", '
+                '"약 먹었어"처럼 말하면 미션과 약이 바로 기록돼요. 안드로이드는 화면을 끄거나 '
+                '다른 앱을 써도 알림 줄에 "부기가 듣고 있어요"가 뜨고 계속 들어요. '
+                '배터리를 더 쓰고, 일부 휴대폰은 들을 때마다 작은 소리가 나요.',
                 style: type(17, c: YaksonColor.secondary),
               ),
               value: _boogi.ear,

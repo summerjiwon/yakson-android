@@ -141,6 +141,13 @@ void main() {
     }
   });
 
+  test('부기 answers its name in its own voice', () async {
+    for (final voice in PackVoice.values) {
+      final clips = await voicePackClips('네, 부기예요!', voice);
+      expect(clips, hasLength(2), reason: voice.name);
+    }
+  });
+
   test('recordings are joined with as few as possible', () {
     const files = {'안녕하세요': 'a', '부기예요': 'b', '안녕하세요부기예요': 'ab'};
     String? file(String key) => files[key];

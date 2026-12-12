@@ -101,7 +101,7 @@ class BoogiState {
     this.rewarded = const {},
     this.call = true,
     this.wake = false,
-    this.ear = false,
+    this.ear = true,
     this.scene = 0,
     this.points = 0,
     this.earned = const {},
@@ -349,7 +349,9 @@ class BoogiState {
       rewarded: (json['rewarded'] as List<dynamic>).cast<String>().toSet(),
       call: json['call'] as bool? ?? true,
       wake: json['wake'] as bool? ?? false,
-      ear: json['ear'] as bool? ?? false,
+      // Saved under a new key so phones that kept the old "off" default
+      // start listening for "부기야" after the update.
+      ear: json['listen'] as bool? ?? true,
       scene: max(0, json['scene'] as int? ?? 0),
       points: max(0, json['points'] as int? ?? 0),
       earned: {
@@ -373,7 +375,7 @@ class BoogiState {
     'rewarded': rewarded.toList(),
     'call': call,
     'wake': wake,
-    'ear': ear,
+    'listen': ear,
     'scene': scene,
     'points': points,
     'earned': earned,

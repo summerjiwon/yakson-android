@@ -245,6 +245,10 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   bool _busy = false;
   bool _asleep = false;
   bool _started = false;
+
+  /// Whether the first line has been read out. With animations off the
+  /// stage stays still but still reads it.
+  bool _readFirst = false;
   late int _scene = widget.boogi.scene % stageScenes.length;
   int _idle = 0;
   final _pokes = <DateTime>[];
@@ -379,9 +383,11 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     }
     if (_reduce) {
       _stopLife();
+      if (!_readFirst) widget.speak?.call(_text, repeat: true);
     } else if (!_started) {
       _startLife();
     }
+    _readFirst = true;
   }
 
   void _startLife() {

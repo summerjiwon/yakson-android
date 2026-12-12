@@ -31,6 +31,11 @@ enum VoiceCommand {
 /// Understands short spoken Korean requests. "부기야" in front is optional.
 /// Used when 부기 AI cannot be: every word list asks for a whole phrase, so
 /// that talk about a daughter or lunch is not taken for a call or a dose.
+final _water = RegExp(
+  r'(?<!약)물을?(?:(?:\d+|한|두|세|네|다섯|여섯)(?:잔|컵)[을를]?)?'
+  r'(?:마셨|마심|마시고|먹었|드셨)|(?<!약)물(?:한|1)(?:잔|컵)',
+);
+
 VoiceCommand parseVoice(String heard) {
   final words = heard.replaceAll(RegExp(r'[\s.,!?~]+'), '');
   bool has(List<String> parts) => parts.any(words.contains);
@@ -44,9 +49,8 @@ VoiceCommand parseVoice(String heard) {
   if (has(['안먹었', '아직안', '이따먹', '이따가먹', '나중에먹'])) {
     return VoiceCommand.notYet;
   }
-  if (has(['물마셨', '물한잔', '물먹었', '물을마셨', '물을먹었'])) {
-    return VoiceCommand.water;
-  }
+  // "물 먹었어", "물 두 잔 마셨어", "물 한 컵" (not "약물").
+  if (_water.hasMatch(words)) return VoiceCommand.water;
   final ate = has(['먹었어', '먹었다', '먹었음', '먹었습니다', '먹었지', '복용했', '다먹었']);
   // "밥 먹었어" is about a meal, not a dose.
   if (ate &&
@@ -85,13 +89,50 @@ VoiceCommand parseVoice(String heard) {
     return VoiceCommand.weather;
   }
   if (has(['병원', '진료', '예약'])) return VoiceCommand.visit;
-  if (has(['걸었', '산책했', '운동했'])) return VoiceCommand.walk;
+  if (has([
+    '걸었',
+    '걷고있',
+    '걷는중',
+    '걷고왔',
+    '걷다왔',
+    '산책했',
+    '산책왔',
+    '산책중',
+    '산책하고',
+    '산책다녀',
+    '산책갔다',
+    '산책나왔',
+    '산책나갔',
+    '운동했',
+    '운동하고왔',
+    '운동다녀',
+  ])) {
+    return VoiceCommand.walk;
+  }
   if (has(['출석'])) return VoiceCommand.attend;
   if (has(['밥줄', '밥주자', '밥먹자', '밥줘'])) return VoiceCommand.feed;
   if (has(['약봉지', '약봉투', '처방전', '사진찍', '찍어줘', '찍을래', '카메라'])) {
     return VoiceCommand.scan;
   }
   return VoiceCommand.chat;
+}
+
+/// The cups of water or minutes of walking said with [action], like
+/// "물 두 잔" or "30분 걸었어", or null when no number was said.
+int? voiceAmount(String heard, VoiceCommand action) {
+  const counts = {'한': 1, '두': 2, '세': 3, '네': 4, '다섯': 5, '여섯': 6};
+  switch (action) {
+    case VoiceCommand.water:
+      final cups = RegExp(r'(\d+|한|두|세|네|다섯|여섯)\s*(잔|컵)').firstMatch(heard);
+      if (cups == null) return null;
+      return int.tryParse(cups[1]!) ?? counts[cups[1]];
+    case VoiceCommand.walk:
+      if (RegExp(r'(한|1)\s*시간').hasMatch(heard)) return 60;
+      final minutes = RegExp(r'(\d+)\s*분').firstMatch(heard);
+      return minutes == null ? null : int.tryParse(minutes[1]!);
+    default:
+      return null;
+  }
 }
 
 /// What was said after "부기야", or null when 부기 was not called.

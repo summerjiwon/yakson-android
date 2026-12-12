@@ -120,6 +120,27 @@ void main() {
     expect(parseVoice('오늘 약 보여 줘'), VoiceCommand.today);
     expect(parseVoice('나 이번 주 몇 등이야'), VoiceCommand.coins);
     expect(parseVoice('30분 걸었어'), VoiceCommand.walk);
+    expect(parseVoice('물 먹었어'), VoiceCommand.water);
+    expect(parseVoice('물 마셨어'), VoiceCommand.water);
+    expect(parseVoice('물 다섯 잔 마셨어'), VoiceCommand.water);
+    expect(parseVoice('물을 2컵 먹었어'), VoiceCommand.water);
+    expect(parseVoice('물 한 잔'), VoiceCommand.water);
+    expect(parseVoice('약물 먹었어'), VoiceCommand.taken);
+    expect(parseVoice('산책 왔어'), VoiceCommand.walk);
+    expect(parseVoice('산책 다녀왔어'), VoiceCommand.walk);
+    expect(parseVoice('걷고 있어'), VoiceCommand.walk);
+    expect(parseVoice('운동했어'), VoiceCommand.walk);
+    expect(parseVoice('약 먹었어'), VoiceCommand.taken);
+  });
+
+  test('how many cups or minutes are heard', () {
+    expect(voiceAmount('물 두 잔 마셨어', VoiceCommand.water), 2);
+    expect(voiceAmount('물 3컵 먹었어', VoiceCommand.water), 3);
+    expect(voiceAmount('물 먹었어', VoiceCommand.water), isNull);
+    expect(voiceAmount('30분 걸었어', VoiceCommand.walk), 30);
+    expect(voiceAmount('한 시간 산책했어', VoiceCommand.walk), 60);
+    expect(voiceAmount('산책 왔어', VoiceCommand.walk), isNull);
+    expect(voiceAmount('두 잔', VoiceCommand.walk), isNull);
   });
 
   test('everyday talk is not taken for a command', () {
