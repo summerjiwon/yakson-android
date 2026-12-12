@@ -9,6 +9,10 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 
+import 'voice_lines.dart';
+
+export 'voice_lines.dart' show PackVoice;
+
 /// How 부기 sounds on the phone's own speech engine.
 enum VoiceStyle {
   cute('귀여운 부기', '조금 높고 밝게', 1.15, .47),
@@ -117,7 +121,7 @@ class VoiceSettings {
     this.ai = false,
     this.aiKey = '',
     this.aiVoice = '',
-    this.pack = true,
+    this.pack = PackVoice.female,
   });
 
   final VoiceStyle style;
@@ -135,43 +139,58 @@ class VoiceSettings {
   final String aiKey;
   final String aiVoice;
 
-  /// Plays the recorded 부기 voice ([voicePackVoice]) for lines that come
-  /// with the app.
-  final bool pack;
+  /// The recorded 부기 voice for the lines that come with the app, or null
+  /// to read every line with the voices above.
+  final PackVoice? pack;
 
   bool get usesCloud => cloud && cloudKey.trim().isNotEmpty;
   bool get usesAi => ai && aiKey.trim().isNotEmpty;
+  bool get usesPack => pack != null;
 
-  /// The recordings are in one Gemini voice, so they are used unless
-  /// another AI or Google Cloud voice was chosen.
-  bool get usesPack =>
-      pack &&
-      !usesCloud &&
-      (!usesAi || aiVoiceByName(aiVoice).name == voicePackVoice);
+  /// The Gemini voice for lines that were not recorded: the one the family
+  /// chose, or one close to the recorded voice.
+  String get aiVoiceName => aiVoice.isNotEmpty
+      ? aiVoiceByName(aiVoice).name
+      : pack == PackVoice.male
+      ? 'Achird'
+      : aiVoices.first.name;
 }
-
-/// The Gemini voice the recorded lines were made with.
-const voicePackVoice = 'Leda';
 
 Set<String>? _packAssets;
 
-/// The recording of [text] that comes with the app, or null.
-Future<String?> voicePackAsset(String text, {AssetBundle? bundle}) async {
-  final assets = _packAssets ??= await () async {
-    try {
-      final manifest = await AssetManifest.loadFromAssetBundle(
-        bundle ?? rootBundle,
-      );
-      return {
-        for (final asset in manifest.listAssets())
-          if (asset.startsWith('assets/voice/')) asset,
-      };
-    } on Object {
-      return <String>{};
-    }
-  }();
-  final asset = 'assets/voice/${stableHash(text.trim())}.m4a';
-  return assets.contains(asset) ? asset : null;
+/// The recorded voices' files that come with the app.
+Future<Set<String>> _recordings(AssetBundle? bundle) async =>
+    _packAssets ??= await () async {
+      try {
+        final manifest = await AssetManifest.loadFromAssetBundle(
+          bundle ?? rootBundle,
+        );
+        return {
+          for (final asset in manifest.listAssets())
+            if (asset.startsWith('assets/voice/')) asset,
+        };
+      } on Object {
+        return <String>{};
+      }
+    }();
+
+/// The recordings that say [text] in [voice], one after another, or null
+/// when it was not recorded. A line whose name, medicine or number changes
+/// is said without that part (see spokenCandidates).
+Future<List<String>?> voicePackClips(
+  String text,
+  PackVoice voice, {
+  AssetBundle? bundle,
+}) async {
+  final assets = await _recordings(bundle);
+  for (final say in spokenCandidates(text)) {
+    final clips = coverWithRecordings(say, (key) {
+      final asset = '${voice.folder}${stableHash(key)}.m4a';
+      return assets.contains(asset) ? asset : null;
+    });
+    if (clips != null) return clips;
+  }
+  return null;
 }
 
 /// Scores a phone voice: natural, premium and high-quality voices first.
@@ -202,15 +221,33 @@ int voiceScore(Map<dynamic, dynamic> voice) {
   return score;
 }
 
-/// The best Korean voice among [voices], or null when there is none.
-Map<dynamic, dynamic>? bestKoreanVoice(List<dynamic> voices) {
+/// Whether a phone voice is a man's, as far as its name tells: Google's
+/// Korean voices koc and kod are men's, and some engines say "male".
+bool maleVoice(Map<dynamic, dynamic> voice) {
+  final name = '${voice['name']}'.toLowerCase();
+  if (name.contains('female')) return false;
+  return name.contains('male') ||
+      name.contains('-koc') ||
+      name.contains('-kod') ||
+      name.contains('minsu');
+}
+
+/// The best Korean voice among [voices], or null when there is none. With
+/// [male], a man's voice comes first when the phone has one, so the lines
+/// that were not recorded sound like the male 부기.
+Map<dynamic, dynamic>? bestKoreanVoice(
+  List<dynamic> voices, {
+  bool male = false,
+}) {
   final korean = [
     for (final voice in voices)
       if (voice is Map && '${voice['locale']}'.toLowerCase().startsWith('ko'))
         voice,
   ];
   if (korean.isEmpty) return null;
-  korean.sort((a, b) => voiceScore(b).compareTo(voiceScore(a)));
+  int score(Map<dynamic, dynamic> voice) =>
+      voiceScore(voice) + (male && maleVoice(voice) ? 20 : 0);
+  korean.sort((a, b) => score(b).compareTo(score(a)));
   return korean.first;
 }
 
@@ -295,12 +332,15 @@ class BoogiVoice {
     bool stale() => turn != _turn;
     await _hush();
     if (stale()) return;
-    if (settings.usesPack) {
-      final asset = await voicePackAsset(text);
+    if (settings.pack case final PackVoice voice) {
+      final clips = await voicePackClips(text, voice);
       if (stale()) return;
-      if (asset != null) {
+      if (clips != null) {
         try {
-          await _playAsset(asset);
+          for (final clip in clips) {
+            if (stale()) return;
+            await _playAsset(clip);
+          }
           return;
         } on Object {
           // Falls back to the voices below.
@@ -353,7 +393,7 @@ class BoogiVoice {
   /// WAV of [text] in the chosen Gemini voice, from the phone's cache when
   /// it was made before.
   Future<Uint8List> aiAudio(String text, VoiceSettings settings) async {
-    final voice = aiVoiceByName(settings.aiVoice);
+    final voice = aiVoiceByName(settings.aiVoiceName);
     final cache = await _cacheFile('gemini:${voice.name}:$text', 'wav');
     if (cache != null && await cache.exists()) return cache.readAsBytes();
     Object? last;
@@ -396,8 +436,9 @@ class BoogiVoice {
     final tts = _tts ??= FlutterTts();
     await tts.awaitSpeakCompletion(true);
     await tts.setLanguage('ko-KR');
-    if (settings.deviceVoice != _appliedVoice) {
-      _appliedVoice = settings.deviceVoice;
+    final wanted = '${settings.deviceVoice}/${settings.pack?.name}';
+    if (wanted != _appliedVoice) {
+      _appliedVoice = wanted;
       final parts = settings.deviceVoice.split('|');
       if (parts.length == 2) {
         await tts.setVoice({'name': parts[0], 'locale': parts[1]});
@@ -405,7 +446,10 @@ class BoogiVoice {
         // No voice chosen: use the most natural Korean voice on the phone.
         try {
           final voices = await tts.getVoices as List<dynamic>?;
-          final best = bestKoreanVoice(voices ?? const []);
+          final best = bestKoreanVoice(
+            voices ?? const [],
+            male: settings.pack == PackVoice.male,
+          );
           if (best != null) {
             await tts.setVoice({
               'name': '${best['name']}',

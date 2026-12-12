@@ -30,7 +30,7 @@ class AppSettings {
     this.district = '',
     this.voiceAi = true,
     this.aiVoice = '',
-    this.voicePack = true,
+    this.voicePack = 'female',
     this.aiAgreed = false,
     this.textSize = '',
     this.askedKinds = const [],
@@ -68,8 +68,10 @@ class AppSettings {
   final bool voiceAi;
   final String aiVoice;
 
-  /// Plays the recorded 부기 voice for lines that come with the app.
-  final bool voicePack;
+  /// The recorded 부기 voice: 'female', 'male' or 'off'.
+  final String voicePack;
+
+  PackVoice? get packVoice => PackVoice.byName(voicePack);
 
   /// The family agreed that, without a key of their own, photos and talk
   /// go through the 부기 server to Google's Gemini.
@@ -106,7 +108,7 @@ class AppSettings {
     ai: voiceAi,
     aiKey: key,
     aiVoice: aiVoice,
-    pack: voicePack,
+    pack: packVoice,
   );
 
   String get model =>
@@ -128,7 +130,7 @@ class AppSettings {
     String? district,
     bool? voiceAi,
     String? aiVoice,
-    bool? voicePack,
+    String? voicePack,
     bool? aiAgreed,
     String? textSize,
     List<String>? askedKinds,
@@ -184,7 +186,13 @@ class AppSettings {
       district: json['district'] as String? ?? '',
       voiceAi: json['voiceAi'] as bool? ?? true,
       aiVoice: json['aiVoice'] as String? ?? '',
-      voicePack: json['voicePack'] as bool? ?? true,
+      voicePack: switch (json['voicePack']) {
+        final String name
+            when name == 'off' || PackVoice.byName(name) != null =>
+          name,
+        false => 'off',
+        _ => 'female',
+      },
       aiAgreed: json['aiAgreed'] as bool? ?? false,
       textSize: json['textSize'] as String? ?? '',
       askedKinds: [

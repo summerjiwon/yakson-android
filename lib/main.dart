@@ -2908,7 +2908,7 @@ class _HomeState extends State<_Home> {
     }
   }
 
-  static const _voiceSample = '안녕하세요! 저는 부기예요. 약 드실 시간이에요. 같이 챙겨요!';
+  static const _voiceSample = '안녕하세요! 저는 부기예요. 드시는 약을 등록하면 시간마다 알려 드릴게요.';
 
   Future<bool> _saveSettings(AppSettings settings) =>
       _write(() => _prefs.writeSettings(settings), () => _settings = settings);
@@ -3048,22 +3048,34 @@ class _HomeState extends State<_Home> {
                     child: Text('부기 목소리', style: type(32, w: FontWeight.w800)),
                   ),
                   CardSurface(
-                    child: SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      minTileHeight: 64,
-                      title: Text(
-                        '녹음한 부기 목소리',
-                        style: type(22, w: FontWeight.w800),
-                      ),
-                      subtitle: Text(
-                        '인사·칭찬·약 안내처럼 자주 하는 말은 미리 녹음한 귀여운 부기 '
-                        '목소리로 들려 드려요. 키도 인터넷도 필요 없어요. 이름·약 이름이 '
-                        '들어간 말은 아래에서 고른 목소리로 말해요.',
-                        style: type(17, c: YaksonColor.secondary),
-                      ),
-                      value: _settings.voicePack,
-                      onChanged: (on) =>
-                          save(_settings.copyWith(voicePack: on)),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text('녹음한 부기 목소리', style: type(22, w: FontWeight.w800)),
+                        const SizedBox(height: 4),
+                        Text(
+                          '인사·칭찬·약 안내처럼 자주 하는 말은 미리 녹음한 부기 목소리로 '
+                          '들려 드려요. 키도 인터넷도 필요 없어요. 누르면 바로 들어 볼 수 '
+                          '있어요.',
+                          style: type(17, c: YaksonColor.secondary),
+                        ),
+                        const SizedBox(height: 12),
+                        for (final pack in PackVoice.values)
+                          choice(
+                            title: pack.label,
+                            subtitle: pack.hint,
+                            selected: voice.pack == pack,
+                            onTap: () =>
+                                save(_settings.copyWith(voicePack: pack.name)),
+                          ),
+                        choice(
+                          title: '녹음 목소리 쓰지 않기',
+                          subtitle: '모든 말을 아래에서 고른 목소리로 읽어요',
+                          selected: voice.pack == null,
+                          onTap: () =>
+                              save(_settings.copyWith(voicePack: 'off')),
+                        ),
+                      ],
                     ),
                   ),
                   const SizedBox(height: 12),

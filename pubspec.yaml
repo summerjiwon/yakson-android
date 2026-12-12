@@ -1,7 +1,7 @@
 name: yakson_care
 description: Yakson Care mobile prototype.
 publish_to: none
-version: 0.2.5+7
+version: 0.2.6+8
 
 environment:
   sdk: ^3.11.0
@@ -39,7 +39,8 @@ flutter:
     - assets/boogi/
     - assets/boogi/dress/
     - assets/scenes/
-    - assets/voice/
+    - assets/voice/female/
+    - assets/voice/male/
   fonts:
     - family: Inter
       fonts:
