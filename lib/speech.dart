@@ -193,6 +193,24 @@ Future<List<String>?> voicePackClips(
   return null;
 }
 
+/// [text] as a voice should read it: without emoji, laughter written as
+/// letters (ㅎㅎ), "~" and other marks a voice would read out by name or
+/// stumble on.
+String speakable(String text) => text
+    .replaceAll(
+      RegExp(
+        r'[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}'
+        r'\u{FE0F}\u{200D}\u{20E3}]',
+        unicode: true,
+      ),
+      '',
+    )
+    .replaceAll(RegExp(r'[ㄱ-ㅎㅏ-ㅣ]{2,}'), '')
+    .replaceAll(RegExp(r'^\s*[-•*]\s+', multiLine: true), '')
+    .replaceAll(RegExp(r'[~*#_`^]+'), '')
+    .replaceAll(RegExp(r'\s+'), ' ')
+    .trim();
+
 /// Scores a phone voice: natural, premium and high-quality voices first.
 int voiceScore(Map<dynamic, dynamic> voice) {
   final name = '${voice['name']}'.toLowerCase();
@@ -347,10 +365,14 @@ class BoogiVoice {
         }
       }
     }
+    // Words without a recording are read by a voice, without marks it
+    // would read out.
+    final spoken = speakable(text);
+    if (spoken.isEmpty) return;
     final paused = _aiPausedUntil;
     if (settings.usesAi && (paused == null || DateTime.now().isAfter(paused))) {
       try {
-        final audio = await aiAudio(text, settings);
+        final audio = await aiAudio(spoken, settings);
         if (stale()) return;
         await _play(audio, wav: true);
         return;
@@ -364,7 +386,7 @@ class BoogiVoice {
     }
     if (settings.usesCloud) {
       try {
-        final audio = await cloudAudio(text, settings);
+        final audio = await cloudAudio(spoken, settings);
         if (stale()) return;
         await _play(audio);
         return;
@@ -373,7 +395,7 @@ class BoogiVoice {
       }
     }
     if (stale()) return;
-    await _device(text, settings, stale);
+    await _device(spoken, settings, stale);
   }
 
   /// Speaks with the Google Cloud voice only, and throws when it fails, so

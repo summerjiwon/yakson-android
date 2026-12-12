@@ -1,6 +1,7 @@
 package com.yaksoncare.yakson_care
 
 import android.Manifest
+import android.app.NotificationManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -50,9 +51,19 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "ready" -> result.success(EarModel.ready(this))
+                "launched" -> {
+                    // "부기야" heard with the app closed opened it: the app
+                    // answers it now (if it was just now).
+                    val words = EarService.launched
+                    val fresh = SystemClock.elapsedRealtime() - EarService.launchedAt < 60000
+                    EarService.launched = null
+                    (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).cancel(EarService.WAKE_ID)
+                    result.success(if (fresh) words else null)
+                }
                 else -> result.notImplemented()
             }
         }
+        earOwner = this
         EarService.onStoppedByPerson = { ear?.invokeMethod("stopped", null) }
         EarService.onHeard = { words -> ear?.invokeMethod("heard", words) }
         EarService.onState = { state, progress ->
@@ -119,17 +130,25 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onDestroy() {
-        // The listening lives only as long as the app does.
-        if (isFinishing) stopEar()
-        EarService.onStoppedByPerson = null
-        EarService.onHeard = null
-        EarService.onState = null
+        // Listening goes on with the app closed, like a phone assistant;
+        // "부기야" then opens the app again.
+        if (earOwner === this) {
+            earOwner = null
+            EarService.onStoppedByPerson = null
+            EarService.onHeard = null
+            EarService.onState = null
+            // 부기 cannot be talking any more.
+            EarService.muted = false
+        }
         ear = null
         super.onDestroy()
     }
 
     private companion object {
         const val EAR_PERMISSION = 4402
+
+        /** The activity the listening reports to, so an older one closing does not cut off a newer one. */
+        var earOwner: MainActivity? = null
 
         /** The speech engine is built for ARM phones only. */
         val earSupported = Build.SUPPORTED_ABIS.any { it == "arm64-v8a" || it == "armeabi-v7a" }

@@ -139,7 +139,7 @@ int? voiceAmount(String heard, VoiceCommand action) {
 /// from the phone's own Korean model also 붓기야, 부기하 or 브끼야. A word
 /// right after it ("부기가", "부기를") means it was talked about, not called.
 final _wakeWord = RegExp(
-  r'(부\s*기|북\s*이|부\s*귀|뿌\s*기|붓\s*기|부\s*끼|브\s*끼)\s*'
+  r'(부\s*기|북\s*이|부\s*귀|뿌\s*기|붓\s*기|부\s*끼|브\s*끼|국\s*기)\s*'
   r'(야|아|하|씨|님)?(?![가는를을도랑의와과한에께])',
 );
 
@@ -147,12 +147,13 @@ final _wakeWord = RegExp(
 String? afterWakeWord(String heard) {
   final call = _wakeWord.firstMatch(heard);
   if (call == null || call.start > 6) return null;
-  // Heard as 붓기 or 브끼 it is a call only with 야 ("붓기야"), not
-  // "붓기 빠졌어".
+  // Heard as 붓기, 브끼 or 국기 it is a call only with 야 ("붓기야"),
+  // not "붓기 빠졌어" or "국기 달았어".
   final name = call[1]!.replaceAll(RegExp(r'\s'), '');
-  if (call[2] == null && const {'붓기', '부끼', '브끼'}.contains(name)) {
+  if (call[2] == null && const {'붓기', '부끼', '브끼', '국기'}.contains(name)) {
     return null;
   }
+  if (name == '국기' && call[2] != '야' && call[2] != '아') return null;
   return heard
       .substring(call.end)
       .replaceFirst(RegExp(r'^[\s,.!?~]+'), '')

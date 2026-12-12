@@ -1300,11 +1300,41 @@ void main() {
     expect((await prefs.read()).boogi.ear, isFalse);
   });
 
+  testWidgets('부기 asks to fetch its ear over mobile data', (tester) async {
+    ears = FakeEarKeeper(hears: true)..answer = EarStart.wifi;
+    await open(tester);
+    expect(find.text('부기 귀를 받을까요?'), findsOneWidget);
+    ears.answer = EarStart.started;
+    await tap(tester, '지금 받기');
+    expect(ears.usedData, isTrue);
+    ears.state!('fetching', .1);
+    await tester.pumpAndSettle();
+    expect(seen('부기 귀를 받고 있어요'), findsOneWidget);
+    ears.state!('listening', null);
+    await tester.pumpAndSettle();
+    expect(seen('이제 "부기야" 하고 부르면'), findsOneWidget);
+  });
+
+  testWidgets('"부기야" heard with the app closed is answered on opening', (
+    tester,
+  ) async {
+    ears = FakeEarKeeper(hears: true)..launched = '부기야 물 한 잔 마셨어';
+    final prefs = await oneMedicine();
+    await open(tester);
+    await tester.pumpAndSettle();
+    expect((await prefs.read()).health.on(now).water, 1);
+    expect(ears.launched, isNull);
+  });
+
   testWidgets('the speech model waits for Wi-Fi unless data is chosen', (
     tester,
   ) async {
     ears = FakeEarKeeper(hears: true)..answer = EarStart.wifi;
     await open(tester);
+    // On mobile data 부기 asks first, once each time the app is opened.
+    expect(find.text('부기 귀를 받을까요?'), findsOneWidget);
+    await tap(tester, '와이파이에서');
+    expect(ears.usedData, isFalse);
     await tap(tester, '내 약통');
     await tap(tester, '설정');
     await reveal(tester, find.textContaining('와이파이에 연결되면 부기 귀'));
@@ -2211,6 +2241,16 @@ class FakeEarKeeper implements EarKeeper {
 
   @override
   Future<void> quiet(bool quiet) async => quiets.add(quiet);
+
+  /// What was heard while the app was closed, if that opened it.
+  String? launched;
+
+  @override
+  Future<String?> takeLaunched() async {
+    final words = launched;
+    launched = null;
+    return words;
+  }
 
   @override
   set onStopped(VoidCallback? callback) => stopped = callback;

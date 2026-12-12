@@ -3,6 +3,8 @@ package com.yaksoncare.yakson_care
 import android.content.Context
 import android.net.ConnectivityManager
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
@@ -40,7 +42,10 @@ object EarModel {
         return connectivity.isActiveNetworkMetered
     }
 
-    /** Downloads what is missing; [progress] gets 0..1. Throws when it cannot. */
+    /**
+     * Downloads what is missing; [progress] gets 0..1. A dropped connection
+     * is retried and goes on from where it stopped. Throws when it cannot.
+     */
     fun fetch(context: Context, progress: (Double) -> Unit) {
         val dir = dir(context)
         dir.mkdirs()
@@ -50,40 +55,75 @@ object EarModel {
             val target = file(context, part.name)
             if (target.length() == part.size) continue
             val partial = File(dir, part.name + ".part")
-            partial.delete()
-            val digest = MessageDigest.getInstance("SHA-256")
-            val connection = URL(BASE + part.name).openConnection() as HttpURLConnection
-            connection.connectTimeout = 20000
-            connection.readTimeout = 30000
-            try {
-                if (connection.responseCode != 200) error("HTTP ${connection.responseCode}")
-                connection.inputStream.use { input ->
-                    partial.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var last = 0L
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                            digest.update(buffer, 0, read)
-                            done += read
-                            if (done - last > 512 * 1024) {
-                                last = done
-                                progress(done.toDouble() / total)
-                            }
-                        }
-                    }
+            if (partial.length() > part.size) partial.delete()
+            var tries = 0
+            while (partial.length() < part.size) {
+                try {
+                    download(part, partial) { have -> progress((done + have).toDouble() / total) }
+                } catch (error: IOException) {
+                    if (Thread.currentThread().isInterrupted || ++tries >= 6) throw error
+                    Thread.sleep(2000L * tries)
+                    continue
                 }
-            } finally {
-                connection.disconnect()
+                if (partial.length() < part.size && ++tries >= 6) {
+                    throw IOException("${part.name} keeps stopping early")
+                }
             }
-            val hash = digest.digest().joinToString("") { "%02x".format(it) }
-            if (partial.length() != part.size || hash != part.sha256) {
+            if (sha256(partial) != part.sha256) {
                 partial.delete()
                 error("${part.name} did not arrive whole")
             }
             if (!partial.renameTo(target)) error("cannot keep ${part.name}")
+            done += part.size
         }
         progress(1.0)
+    }
+
+    /** Adds to [partial] what is still missing of [part]. */
+    private fun download(part: Part, partial: File, progress: (Long) -> Unit) {
+        val have = partial.length()
+        val connection = URL(BASE + part.name).openConnection() as HttpURLConnection
+        connection.connectTimeout = 20000
+        connection.readTimeout = 30000
+        if (have > 0) connection.setRequestProperty("Range", "bytes=$have-")
+        try {
+            val append = when (val code = connection.responseCode) {
+                206 -> true
+                200 -> false
+                else -> throw IOException("HTTP $code")
+            }
+            connection.inputStream.use { input ->
+                FileOutputStream(partial, append).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var got = if (append) have else 0L
+                    var shown = got
+                    while (got < part.size) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        got += read
+                        if (got - shown > 512 * 1024) {
+                            shown = got
+                            progress(got)
+                        }
+                    }
+                }
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(256 * 1024)
+            while (true) {
+                val read = input.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 }

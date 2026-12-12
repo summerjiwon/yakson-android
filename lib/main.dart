@@ -314,6 +314,10 @@ class _HomeState extends State<_Home> {
   /// request.
   DateTime? _askUntil;
 
+  /// Whether 부기 already asked, since the app was last opened, to fetch
+  /// its speech model over mobile data.
+  bool _earOffered = false;
+
   /// Takes the next words heard, while the "부기야" sheet is open.
   ValueChanged<String>? _nextHeard;
 
@@ -391,6 +395,7 @@ class _HomeState extends State<_Home> {
         _speaking = false;
         unawaited(_voiceEngine?.stop());
         unawaited(_earKeeper.quiet(false));
+        _earOffered = false;
       },
       onResume: () {
         _resumed = true;
@@ -1241,9 +1246,46 @@ class _HomeState extends State<_Home> {
       _earKept = started == EarStart.started;
       _earStart = started;
       _showEar();
+      if (started == EarStart.wifi) unawaited(_offerEar());
     } finally {
       _earStarting = false;
     }
+  }
+
+  /// Asks, once each time the app is opened, to fetch the speech model
+  /// over mobile data: without it "부기야" is not heard at all.
+  Future<void> _offerEar() async {
+    if (_earOffered || _dialogOpen || !_resumed || !mounted) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    _earOffered = true;
+    _dialogOpen = true;
+    final bool? now;
+    try {
+      now = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('부기 귀를 받을까요?'),
+          content: const Text(
+            '"부기야" 하고 부르면 부기가 대답하려면 부기 귀(약 75MB)를 '
+            '한 번 받아야 해요. 지금은 와이파이가 아니라서 데이터가 쓰여요. '
+            '와이파이에서 앱을 열면 저절로 받아요.',
+          ),
+          actions: [
+            _dialogCancel(context, label: '와이파이에서'),
+            YaksonButton(
+              '지금 받기',
+              minHeight: 56,
+              size: 18,
+              onPressed: () => Navigator.pop(context, true),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      _dialogOpen = false;
+    }
+    if (now == true && mounted) await _keepEar(useData: true);
   }
 
   /// "그만 듣기" on the notification turns "부기야" listening off.
@@ -1264,13 +1306,34 @@ class _HomeState extends State<_Home> {
     if (state == 'off' || state == 'failed') _earKept = false;
     _showEar();
     setState(() {});
-    // The first time the speech model has come, 부기 says so.
+    // While the speech model comes, and once it has, 부기 says so.
+    if (state == 'fetching' && was != 'fetching' && _resumed) {
+      _say(
+        BoogiLine(
+          BoogiArt.teacher.asset,
+          '부기 귀를 받고 있어요. 다 받으면 "부기야"를 들을 수 있어요.',
+        ),
+        aloud: false,
+      );
+    }
+    if (state == 'listening') unawaited(_answerLaunched());
     if (state == 'listening' && was == 'fetching' && _resumed) {
       _say(BoogiLine(BoogiArt.hello.asset, '이제 "부기야" 하고 부르면 대답할게요!'));
     }
     if (state == 'failed' && was == 'fetching' && _resumed) {
       _notice('부기 귀를 받지 못했어요. 인터넷을 확인하고 앱을 다시 열어 주세요.');
     }
+  }
+
+  /// "부기야" heard while the app was closed opened it: 부기 answers now,
+  /// over whatever it was saying on opening.
+  Future<void> _answerLaunched() async {
+    final words = await _earKeeper.takeLaunched();
+    if (words == null || !mounted) return;
+    _speakTurn++;
+    _speaking = false;
+    unawaited(_voiceEngine?.stop());
+    _earHeard(words);
   }
 
   /// Whether the phone's own listening is hearing now.
@@ -4219,9 +4282,9 @@ class _HomeState extends State<_Home> {
                     '부르면 "네, 부기예요!" 하고 대답해요. "물 먹었어", "걷고 있어", '
                         '"약 먹었어"처럼 말하면 미션과 약이 바로 기록돼요.',
                     if (_earKeeper.hears)
-                      '안드로이드는 빅스비처럼 휴대폰 안에서 듣고(소리를 밖으로 보내지 않아요), '
-                          '화면을 끄거나 다른 앱을 써도 알림 줄에 "부기가 듣고 있어요"가 뜨고 '
-                          '계속 들어요. 배터리를 조금 더 써요.',
+                      '안드로이드는 빅스비처럼 휴대폰 안에서 띠링 소리 없이 듣고(소리를 밖으로 '
+                          '보내지 않아요), 화면을 끄거나 앱을 닫아도 알림 줄에 "부기가 듣고 있어요"가 '
+                          '뜨고 계속 들어요. 배터리를 조금 더 써요.',
                     ?note,
                   ].join(' '),
                   style: type(17, c: YaksonColor.secondary),

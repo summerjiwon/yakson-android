@@ -507,6 +507,18 @@ void main() {
     expect(afterWakeWord('붓기 빠졌어'), isNull);
     expect(afterWakeWord('부기가 귀엽다'), isNull);
     expect(afterWakeWord('붓기알을 누르고'), isNull);
+    // The phone's model sometimes hears a quick "부기야" as "국기야".
+    expect(afterWakeWord('국기야?'), '');
+    expect(afterWakeWord('국기야 약 먹었어'), '약 먹었어');
+    expect(afterWakeWord('국기 달았어'), isNull);
+    expect(afterWakeWord('국기하고 태극기'), isNull);
+    // Exactly as the phone's model (sherpa-onnx 2.0.4) wrote recordings.
+    expect(afterWakeWord('부기야 약 먹었어.'), '약 먹었어.');
+    expect(parseVoice('약 먹었어.'), VoiceCommand.taken);
+    expect(afterWakeWord('부기야 약 먹었어?'), '약 먹었어?');
+    expect(afterWakeWord('괜찮아요. 물고 한 끼 드시고 약 먹었어.'), isNull);
+    expect(speakable('점심으로 국수 어떠세요? 😊 든든해요~ ㅎㅎ'), '점심으로 국수 어떠세요? 든든해요');
+    expect(speakable('- 비빔밥\n- **된장찌개**'), '비빔밥 된장찌개');
     expect(parseVoice('약 봉지 찍어 줘'), VoiceCommand.scan);
     expect(topicMarker('처방전 사진 읽기'), '는');
     expect(topicMarker('부기 AI 대화'), '는');

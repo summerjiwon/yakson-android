@@ -20,7 +20,7 @@ enum EarStart {
 /// Listens for "부기야" on the phone itself, like a phone assistant. On
 /// Android a Korean speech model runs on the phone with a quiet ongoing
 /// notification ("부기가 듣고 있어요"), so nothing beeps and it goes on with
-/// the screen off. Elsewhere nothing is kept, and the app listens with the
+/// the screen off and after the app is closed. Elsewhere nothing is kept, and the app listens with the
 /// phone's speech recognizer while the home screen is open.
 abstract class EarKeeper {
   /// The keeper of this phone.
@@ -42,6 +42,9 @@ abstract class EarKeeper {
 
   /// Stops hearing while 부기 talks, so it does not hear itself.
   Future<void> quiet(bool quiet);
+
+  /// What was heard while the app was closed, once, when that opened it.
+  Future<String?> takeLaunched();
 
   /// Called when the person stopped listening from the notification.
   set onStopped(VoidCallback? callback);
@@ -69,6 +72,9 @@ class NoEarKeeper implements EarKeeper {
 
   @override
   Future<void> quiet(bool quiet) async {}
+
+  @override
+  Future<String?> takeLaunched() async => null;
 
   @override
   set onStopped(VoidCallback? callback) {}
@@ -135,6 +141,15 @@ class AndroidEarKeeper implements EarKeeper {
       await _channel.invokeMethod<void>('quiet', quiet);
     } on Object {
       // Not listening.
+    }
+  }
+
+  @override
+  Future<String?> takeLaunched() async {
+    try {
+      return await _channel.invokeMethod<String>('launched');
+    } on Object {
+      return null;
     }
   }
 

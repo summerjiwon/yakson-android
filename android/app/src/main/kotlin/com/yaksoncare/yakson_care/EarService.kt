@@ -34,7 +34,8 @@ import kotlin.math.min
  * microphone is read here, speech is found with a small voice detector and
  * turned into words with a Korean model, and only the words go to the app.
  * Nothing beeps and no sound leaves the phone. The ongoing notification
- * keeps it going with the screen off; "그만 듣기" on it turns it off.
+ * keeps it going with the screen off and after the app is swiped away;
+ * "그만 듣기" on it turns it off.
  */
 class EarService : Service() {
     private var wake: PowerManager.WakeLock? = null
@@ -79,14 +80,11 @@ class EarService : Service() {
         if (worker?.isAlive != true) {
             running = true
             worker = Thread({ work() }, "boogi-ear").apply { start() }
+        } else {
+            // Already going: the app (opened again) is told where it is.
+            tell(state, progress)
         }
         return START_NOT_STICKY
-    }
-
-    override fun onTaskRemoved(rootIntent: Intent?) {
-        // Swiping the app away ends the listening with it.
-        stopSelf()
-        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -182,14 +180,16 @@ class EarService : Service() {
                     val segment = engine.vad.front()
                     engine.vad.pop()
                     val start = base + segment.start
-                    val from = max(start - BEFORE, heard - history.size + 1)
+                    // Never before listening began, nor further back than
+                    // the last seconds kept.
+                    val from = maxOf(start - BEFORE, heard - history.size + 1, 0L)
                     val to = min(heard, start + segment.samples.size + AFTER)
                     if (to - from < RATE / 5) continue
                     val sound = FloatArray((to - from).toInt()) {
                         history[((from + it) % history.size).toInt()]
                     }
                     val words = engine.hear(sound)
-                    if (words.isNotEmpty()) main.post { onHeard?.invoke(words) }
+                    if (words.isNotEmpty()) main.post { deliver(words) }
                 }
                 if (heard - base > RATE * 3600L * 12 && !engine.vad.isSpeechDetected()) {
                     engine.renewVad()
@@ -242,10 +242,16 @@ class EarService : Service() {
                     tokens = "$dir/tokens.txt",
                     numThreads = 2,
                     modelType = "transducer",
+                    // How the "부기야" hotwords below are read. Left empty
+                    // (the default here, unlike in Python), the native code
+                    // exits the whole app the moment anything is heard.
+                    modelingUnit = "cjkchar",
                 ),
                 decodingMethod = "modified_beam_search",
                 maxActivePaths = 4,
-                hotwordsScore = 3.0f,
+                // Tried on recordings: 5 hears "부기야" said quickly without
+                // taking other talk for it.
+                hotwordsScore = 5.0f,
             ),
         )
 
@@ -267,7 +273,58 @@ class EarService : Service() {
         }
     }
 
+    /**
+     * Passes what was heard to the app; with the app closed (swiped away),
+     * "부기야" opens it, the way 부기's medicine call does.
+     */
+    private fun deliver(words: String) {
+        val app = onHeard
+        if (app != null) return app(words)
+        if (!EarWake.called(words)) return
+        launched = words
+        launchedAt = SystemClock.elapsedRealtime()
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(WAKE_CHANNEL, "부기야 대답", NotificationManager.IMPORTANCE_HIGH)
+            channel.description = "앱을 닫아 둔 채 \"부기야\" 하고 부르면 부기를 열어요."
+            // 부기 itself answers once it is open.
+            channel.setSound(null, null)
+            channel.enableVibration(false)
+            channel.setShowBadge(false)
+            manager.createNotificationChannel(channel)
+        }
+        val immutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0
+        val open = PendingIntent.getActivity(
+            this,
+            2,
+            Intent(this, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            immutable or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, WAKE_CHANNEL)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this).setPriority(Notification.PRIORITY_HIGH)
+        }
+        builder
+            .setSmallIcon(R.drawable.ic_stat_ear)
+            .setContentTitle("네, 부기예요!")
+            .setContentText("눌러서 부기에게 말씀하세요")
+            .setCategory(Notification.CATEGORY_REMINDER)
+            .setContentIntent(open)
+            .setFullScreenIntent(open, true)
+            .setAutoCancel(true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) builder.setTimeoutAfter(60000)
+        try {
+            manager.notify(WAKE_ID, builder.build())
+        } catch (_: SecurityException) {
+        }
+    }
+
     private fun tell(state: String, progress: Double? = null) {
+        Companion.state = state
+        Companion.progress = progress
         main.post { onState?.invoke(state, progress) }
     }
 
@@ -331,7 +388,9 @@ class EarService : Service() {
 
     companion object {
         private const val ID = 4401
+        const val WAKE_ID = 4403
         private const val CHANNEL = "boogi_ear"
+        private const val WAKE_CHANNEL = "boogi_wake"
         private const val RATE = 16000
         private const val WINDOW = 512
         private const val BEFORE = RATE * 4 / 10
@@ -351,6 +410,20 @@ class EarService : Service() {
 
         /** "fetching" (with progress), "listening", "failed" or "off". */
         var onState: ((String, Double?) -> Unit)? = null
+
+        /** What was heard with the app closed, for the app once it opens. */
+        @Volatile
+        var launched: String? = null
+
+        @Volatile
+        var launchedAt = 0L
+
+        /** The last state told, for an app that opens while it goes on. */
+        @Volatile
+        var state = "off"
+
+        @Volatile
+        var progress: Double? = null
 
         /** Set by [MainActivity] to tell the app "그만 듣기" was pressed. */
         var onStoppedByPerson: (() -> Unit)? = null

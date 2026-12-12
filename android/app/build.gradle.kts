@@ -68,7 +68,7 @@ flutter {
 
 dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
-    // sherpa-onnx 1.13.8 (Apache-2.0): on-phone speech recognition for
+    // sherpa-onnx 2.0.4 (Apache-2.0): on-phone speech recognition for
     // "부기야". Its native libraries are in src/main/jniLibs.
-    implementation(files("libs/sherpa-onnx-1.13.8.jar"))
+    implementation(files("libs/sherpa-onnx-2.0.4.jar"))
 }

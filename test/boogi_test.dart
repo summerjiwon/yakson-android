@@ -102,6 +102,15 @@ void main() {
     );
   });
 
+  test('listening comes back for phones that turned the beeping one off', () {
+    final saved = const BoogiState(ear: false).toJson();
+    expect(BoogiState.fromJson(saved).ear, isFalse);
+    // 0.2.8 kept it as "listen"; that "off" was for the beeping recognizer.
+    final old = {...saved}..remove('hear');
+    old['listen'] = false;
+    expect(BoogiState.fromJson(old).ear, isTrue);
+  });
+
   test('an unsure answer is kept, never counted as taken', () {
     final book = const DoseBook().saveMedicine(draft('혈압약', 510), now);
     final dose = book.onDay(now).single;

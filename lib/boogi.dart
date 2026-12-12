@@ -349,9 +349,10 @@ class BoogiState {
       rewarded: (json['rewarded'] as List<dynamic>).cast<String>().toSet(),
       call: json['call'] as bool? ?? true,
       wake: json['wake'] as bool? ?? false,
-      // Saved under a new key so phones that kept the old "off" default
-      // start listening for "부기야" after the update.
-      ear: json['listen'] as bool? ?? true,
+      // Saved under a new key each time listening changed a lot, so a
+      // phone that turned off the old beeping listening (0.2.8 and before)
+      // hears "부기야" again after the update.
+      ear: json['hear'] as bool? ?? true,
       scene: max(0, json['scene'] as int? ?? 0),
       points: max(0, json['points'] as int? ?? 0),
       earned: {
@@ -375,7 +376,7 @@ class BoogiState {
     'rewarded': rewarded.toList(),
     'call': call,
     'wake': wake,
-    'listen': ear,
+    'hear': ear,
     'scene': scene,
     'points': points,
     'earned': earned,
