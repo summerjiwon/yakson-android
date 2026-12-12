@@ -456,12 +456,23 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
     _typing?.cancel();
     _back?.cancel();
     _lastTalk = DateTime.now();
+    // The same words again (a dose that is still due) stay in the bubble
+    // instead of blanking and typing out once more; 부기 just bobs.
+    final shownAlready = text == _text && _shown >= _text.length;
     setState(() {
       _text = text;
-      _shown = _reduce ? text.length : 0;
+      if (!shownAlready) _shown = _reduce ? text.length : 0;
     });
     if (aloud) widget.speak?.call(text, repeat: repeat);
-    if (!_reduce) {
+    if (shownAlready && !_reduce) {
+      unawaited(_talk.repeat(reverse: true));
+      _typing = Timer(const Duration(milliseconds: 900), () {
+        if (!mounted) return;
+        unawaited(
+          _talk.animateTo(0, duration: const Duration(milliseconds: 120)),
+        );
+      });
+    } else if (!_reduce) {
       unawaited(_talk.repeat(reverse: true));
       _typing = Timer.periodic(const Duration(milliseconds: 55), (timer) {
         if (!mounted) return timer.cancel();

@@ -22,7 +22,7 @@ Play Console > **앱 만들기**
 **테스트 및 출시 > 테스트 > 내부 테스트 > 새 버전 만들기**
 
 1. Play 앱 서명: **Google에서 생성한 앱 서명 키 사용**(기본값)으로 계속합니다.
-2. App Bundle에 `app-release.aab`를 끌어다 놓습니다. 패키지 이름은 `com.yaksoncare.yakson_care`, 버전은 `0.2.7 (9)`입니다.
+2. App Bundle에 `app-release.aab`를 끌어다 놓습니다. 패키지 이름은 `com.yaksoncare.yakson_care`, 버전은 `0.2.7 (10)`입니다.
 3. 출시 노트:
 
    ```
