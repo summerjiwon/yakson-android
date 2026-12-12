@@ -43,13 +43,15 @@ const _changing = {
 };
 
 /// Lines whose recorded words are missing in the takes: the female takes
-/// skipped two weather lines, and "오늘"/"내일" run into the next word. The
-/// other voices read them whole.
+/// skipped two weather lines, "오늘"/"내일" run into the next word, and
+/// some lines are newer than the takes. The other voices read them whole
+/// until tools/voice_extra.csv's lines are recorded.
 const _notRecorded = {
   '내일 오전 10시 부산의원 가는 날이에요.': '내일 병원 가는 날이에요.',
   '오늘 비 올 확률이 70%예요. 나가실 땐 우산 챙기세요.': '나가실 땐 우산 챙기세요.',
   '아침저녁으로 쌀쌀해요. 아침 4도, 낮 15도예요. 겉옷 챙기세요.': '아침저녁으로 쌀쌀해요. 겉옷 챙기세요.',
   '음, 생각하고 있어요...': '음, 생각하고 있어요...',
+  '코인 120개예요. 오늘의 퀘스트와 순위를 보여 드릴게요.': '오늘의 퀘스트와 순위를 보여 드릴게요.',
 };
 
 void main() {
