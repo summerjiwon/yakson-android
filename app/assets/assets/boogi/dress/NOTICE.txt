@@ -1,0 +1,16 @@
+옷 입은 부기 동작 그림
+
+이 폴더의 그림은 assets/boogi/의 원본 동작 그림(hello, love, cheer, proud,
+confused, good, hero) 위에 원본 옷 그림(outfit_0~9)의 옷과 모자를 맞춰 얹은
+합성 그림입니다. 부기의 크기, 비율, 얼굴, 동작은 원본 그대로 두었고,
+모자가 들어갈 수 있도록 그림 위쪽 20%, 양옆 10%에 빈자리를 더했습니다.
+
+이름: "<옷 id>_<동작>.png" (예: hanbok_cheer.png)
+옷 id: hanbok, farmer, green, pink, headset, suit, orange, helmet, uniform, lifejacket
+그림이 없는 동작(teacher, tired, dizzy)에서는 옷 입은 기본 그림이
+몸짓과 효과로 반응합니다.
+
+원본은 공공누리 제4유형(변경금지)이므로, 이 합성은 프로젝트 담당자가
+받았다고 전한 변경 허락에 따른 것입니다. 배포 전에 부산광역시의 서면
+확인을 받아 두기를 권합니다.
+부기 캐릭터 ©2021. Busan Metropolitan City All Rights Reserved.
