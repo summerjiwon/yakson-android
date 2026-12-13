@@ -2376,6 +2376,114 @@ void main() {
     expect(find.text('혈압약 1개'), findsOneWidget);
   });
 
+  Future<YaksonPreferences> seedFinished() async {
+    final prefs = YaksonPreferences();
+    MedicineDraft draft(String name, DateTime? refill) => (
+      name: name,
+      note: '',
+      times: [(id: null, minute: 1200)],
+      refill: refill,
+    );
+    final start = DateTime(2026, 11, 29, 9);
+    await prefs.writeBook(
+      const DoseBook()
+          .saveMedicine(draft('종합감기약', DateTime(2026, 12, 2)), start)
+          .saveMedicine(draft('아목시실린캡슐', DateTime(2026, 12, 2)), start)
+          .saveMedicine(draft('아모디핀정', null), start)
+          .saveMedicine(draft('슈가메트서방정', DateTime(2026, 12, 20)), start),
+    );
+    return prefs;
+  }
+
+  testWidgets('a supply that ran out asks once, and 다 먹었어요 ends it', (
+    tester,
+  ) async {
+    final prefs = await seedFinished();
+    await open(tester);
+    expect(find.text('약을 다 드셨어요?'), findsOneWidget);
+    expect(seen('종합감기약, 아목시실린캡슐'), findsOneWidget);
+    expect(seen('오늘 떨어지는 약이에요.'), findsOneWidget);
+    // Until it is answered, 부기 still calls for it.
+    expect(
+      reminders.last.where((item) => item.daily).single.body,
+      contains('종합감기약'),
+    );
+
+    await tap(tester, '다 먹었어요');
+    expect(find.text('약을 다 드셨어요?'), findsNothing);
+    final book = (await prefs.read()).book;
+    final active = {
+      for (final medicine in book.medicines) medicine.name: medicine.active,
+    };
+    expect(active, {
+      '종합감기약': false,
+      '아목시실린캡슐': false,
+      '아모디핀정': true,
+      '슈가메트서방정': true,
+    });
+    final call = reminders.last.where((item) => item.daily).single;
+    expect(call.body, isNot(contains('감기약')));
+    expect(call.body, contains('아모디핀정'));
+    expect(seen('다 드셨네요'), findsOneWidget);
+    expect(spoken.last, contains('이 약은 이제 알려 드리지 않을게요'));
+
+    // Answered: the next refresh does not ask again.
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.text('약을 다 드셨어요?'), findsNothing);
+  });
+
+  testWidgets('더 먹어요 keeps the medicine for the days picked', (tester) async {
+    final prefs = await seedFinished();
+    await open(tester);
+    await tap(tester, '아직 더 먹어요');
+    expect(find.text('며칠 더 드세요?'), findsOneWidget);
+    await tap(tester, '3일');
+    final book = (await prefs.read()).book;
+    for (final name in ['종합감기약', '아목시실린캡슐']) {
+      final medicine = book.medicines.singleWhere((item) => item.name == name);
+      expect(medicine.active, isTrue);
+      expect(medicine.refill, DateTime(2026, 12, 5));
+    }
+    expect(seen('12월 5일까지'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.text('약을 다 드셨어요?'), findsNothing);
+  });
+
+  testWidgets('a question put aside waits for the next opening', (
+    tester,
+  ) async {
+    final prefs = await seedFinished();
+    await open(tester);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('약을 다 드셨어요?'), findsNothing);
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    expect(find.text('약을 다 드셨어요?'), findsNothing);
+    expect(
+      (await prefs.read()).book.medicines.every((item) => item.active),
+      isTrue,
+    );
+
+    // Put away and opened again: 부기 asks again.
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('약을 다 드셨어요?'), findsOneWidget);
+    await tap(tester, '아직 더 먹어요');
+    await tap(tester, '날짜 없이 계속');
+    final book = (await prefs.read()).book;
+    expect(
+      book.medicines.singleWhere((item) => item.name == '종합감기약').refill,
+      isNull,
+    );
+    expect(seen('계속 알려 드릴게요'), findsOneWidget);
+  });
+
   testWidgets('a medicine group can be picked by hand', (tester) async {
     await open(tester);
     await typeMedicine(tester);

@@ -133,6 +133,36 @@ void main() {
     expect(book.stop(medicine, now).medicines.single.daysLeft(now), isNull);
   });
 
+  test('finished supplies come grouped by the day they ran out', () {
+    var book = const DoseBook()
+        .saveMedicine(draft('감기약', 510, refill: DateTime(2026, 12, 1)), now)
+        .saveMedicine(draft('기침약', 600, refill: DateTime(2026, 12, 1)), now)
+        .saveMedicine(draft('소화제', 700, refill: DateTime(2026, 12, 2)), now)
+        .saveMedicine(draft('혈압약', 800, refill: DateTime(2026, 12, 3)), now)
+        .saveMedicine(draft('영양제', 900), now);
+    final finished = book.finished(now);
+    expect(finished.map((item) => item.day), [
+      DateTime(2026, 12, 1),
+      DateTime(2026, 12, 2),
+    ]);
+    expect(finished.first.medicines.map((item) => item.name), ['감기약', '기침약']);
+
+    final ids = {for (final item in finished.first.medicines) item.id};
+    book = book.withRefill(ids, DateTime(2026, 12, 9));
+    expect(book.finished(now).single.medicines.single.name, '소화제');
+    expect(
+      book.medicines
+          .where((item) => ids.contains(item.id))
+          .map((item) => item.refill),
+      everyElement(DateTime(2026, 12, 9)),
+    );
+
+    final stopped = book.stop(book.medicines[2], now);
+    expect(stopped.finished(now), isEmpty);
+    expect(stopped.medicines[2].daysLeft(now), isNull);
+    expect(stopped.medicines[2].daysLeftOn(now), 0);
+  });
+
   test('health days round trip and the latest value is found', () {
     final log = const HealthLog()
         .put(

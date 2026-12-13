@@ -82,6 +82,23 @@ void main() {
       expect(planReminders(book, now, call: false).first.call, isFalse);
     });
 
+    test('cold medicine and antibiotics end instead of a pharmacy trip', () {
+      final book = const DoseBook()
+          .saveMedicine(
+            draft('종합감기약', [510], refill: DateTime(2026, 12, 4)),
+            now,
+          )
+          .saveMedicine(
+            draft('아목시실린캡슐', [510], refill: DateTime(2026, 12, 4)),
+            now,
+          );
+      expect(book.medicines.every((item) => item.shortCourse), isTrue);
+      expect(
+        planReminders(book, now).where((item) => item.title == '약이 곧 떨어져요'),
+        isEmpty,
+      );
+    });
+
     test('a supply running out gets a morning warning', () {
       final book = const DoseBook().saveMedicine(
         draft('당뇨약', [510], refill: DateTime(2026, 12, 4)),

@@ -889,7 +889,9 @@ class FamilyPage extends StatelessWidget {
     final weight = health.latest(now, (day) => day.weight);
     final refills = [
       for (final medicine in book.medicines)
-        if (medicine.daysLeft(now) case final int days when days <= 3) medicine,
+        if (medicine.daysLeft(now) case final int days
+            when days <= 3 && !medicine.shortCourse)
+          medicine,
     ];
     String when(String key) => key == dayKey(now)
         ? '오늘'
@@ -1275,9 +1277,10 @@ class VisitCard extends StatelessWidget {
 }
 
 /// Asks for a visit when a medicine runs out within a week and no visit
-/// is set before that day.
+/// is set before that day. Cold medicine and antibiotics end instead.
 String? visitHint(DoseBook book, DateTime now) {
   for (final medicine in book.medicines.where((entry) => entry.active)) {
+    if (medicine.shortCourse) continue;
     final left = medicine.daysLeft(now);
     final refill = medicine.refill;
     if (left == null || refill == null || left > 7) continue;

@@ -1,7 +1,7 @@
 name: yakson_care
 description: Yakson Care mobile prototype.
 publish_to: none
-version: 0.3.4+17
+version: 0.3.5+18
 
 environment:
   sdk: ^3.11.0

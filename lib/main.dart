@@ -410,6 +410,7 @@ class _HomeState extends State<_Home> {
         unawaited(_voiceEngine?.stop());
         unawaited(_earKeeper.quiet(false));
         _earOffered = false;
+        _supplyAsked.clear();
       },
       onResume: () {
         _resumed = true;
@@ -449,6 +450,7 @@ class _HomeState extends State<_Home> {
     // rings 부기's call, and attendance waits for the app to be opened.
     if (!_resumed) return;
     _callWhenDue();
+    unawaited(_askFinished());
     unawaited(_pushRank());
     unawaited(_readWeather());
     unawaited(_attendToday());
@@ -1366,6 +1368,7 @@ class _HomeState extends State<_Home> {
           await _prepare();
           await _askTextSize();
           _listenOnOpen();
+          unawaited(_askFinished());
         case final how:
           _openedByCall(how);
       }
@@ -1533,6 +1536,154 @@ class _HomeState extends State<_Home> {
       _dialogOpen = false;
     }
     if (now == true && mounted) await _keepEar(useData: true);
+  }
+
+  /// Medicines asked about since the app was opened: a question put aside
+  /// with the back key waits for the next opening, not the next tick.
+  final _supplyAsked = <int>{};
+
+  /// When a supply has run out, asks whether the medicine is finished.
+  /// "다 먹었어요" stops its calls; "더 먹어요" keeps them for the days the
+  /// person picks. Until then 부기 keeps calling, so a medicine taken every
+  /// day is never dropped because nobody changed a date.
+  Future<void> _askFinished() async {
+    if (_dialogOpen || _family || !_resumed || !mounted) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    final now = widget.now();
+    final group = _book
+        .finished(now)
+        .where(
+          (item) => item.medicines.any((m) => !_supplyAsked.contains(m.id)),
+        )
+        .firstOrNull;
+    if (group == null) return;
+    final ids = {for (final medicine in group.medicines) medicine.id};
+    _supplyAsked.addAll(ids);
+    final names = _shortNames(group.medicines.map((item) => item.name));
+    final today = calendarDay(now) == group.day;
+    final when = today
+        ? '오늘 떨어지는 약이에요.'
+        : '${group.day.month}월 ${group.day.day}일에 떨어진 약이에요.';
+    _dialogOpen = true;
+    final bool? done;
+    try {
+      done = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('약을 다 드셨어요?'),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(names, style: type(21, w: FontWeight.w800)),
+              const SizedBox(height: 10),
+              Text('$when 다 드셨으면 부기가 이 약은 더 알려 드리지 않을게요.'),
+            ],
+          ),
+          actions: [
+            YaksonButton(
+              '아직 더 먹어요',
+              minHeight: 56,
+              size: 18,
+              background: YaksonColor.neutral,
+              foreground: YaksonColor.primary,
+              onPressed: () => Navigator.pop(context, false),
+            ),
+            YaksonButton(
+              '다 먹었어요',
+              minHeight: 56,
+              size: 18,
+              onPressed: () => Navigator.pop(context, true),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      _dialogOpen = false;
+    }
+    if (done == null || !mounted) return;
+    if (done) {
+      var book = _book;
+      for (final medicine in group.medicines) {
+        book = book.stop(medicine, widget.now());
+      }
+      if (!await _saveBook(book) || !mounted) return;
+      _say(
+        BoogiLine(
+          BoogiArt.proud.asset,
+          '$names 다 드셨네요. 고생 많으셨어요! 이 약은 이제 알려 드리지 않을게요.',
+        ),
+      );
+      return;
+    }
+    final days = await _askMoreDays();
+    if (days == null || !mounted) return;
+    final refill = days.days == null
+        ? null
+        : calendarDay(widget.now(), days.days!);
+    if (!await _saveBook(_book.withRefill(ids, refill)) || !mounted) return;
+    _say(
+      BoogiLine(
+        BoogiArt.good.asset,
+        refill == null
+            ? '알겠어요! $names 계속 알려 드릴게요.'
+            : '알겠어요! $names ${refill.month}월 ${refill.day}일까지 '
+                  '알려 드리고, 그날 다시 여쭤볼게요.',
+      ),
+    );
+  }
+
+  /// A few names for a sentence: "감기약, 기침약 외 2개".
+  String _shortNames(Iterable<String> names) {
+    final list = names.toSet().toList();
+    if (list.length <= 3) return list.join(', ');
+    return '${list.take(3).join(', ')} 외 ${list.length - 3}개';
+  }
+
+  /// How many more days the medicine is taken: leftover pills or a new
+  /// supply. Null when put aside; days null keeps it going with no date.
+  Future<({int? days})?> _askMoreDays() async {
+    _dialogOpen = true;
+    try {
+      return await showDialog<({int? days})>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('며칠 더 드세요?'),
+          content: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text('남은 약이나 새로 받은 약이 며칠치인지 골라 주세요. 그날 다시 여쭤볼게요.'),
+              for (final days in const [1, 3, 7, 30, 90]) ...[
+                const SizedBox(height: 10),
+                YaksonButton(
+                  '$days일',
+                  minHeight: 56,
+                  size: 20,
+                  background: YaksonColor.neutral,
+                  foreground: YaksonColor.primary,
+                  onPressed: () => Navigator.pop(context, (days: days)),
+                ),
+              ],
+              const SizedBox(height: 10),
+              YaksonButton(
+                '날짜 없이 계속',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.surface,
+                foreground: YaksonColor.primary,
+                onPressed: () => Navigator.pop(context, (days: null)),
+              ),
+            ],
+          ),
+          actions: [_dialogCancel(context, label: '나중에')],
+        ),
+      );
+    } finally {
+      _dialogOpen = false;
+    }
   }
 
   /// "그만 듣기" on the notification turns "부기야" listening off.
@@ -2340,7 +2491,8 @@ class _HomeState extends State<_Home> {
           onRecord: _record,
           refills: [
             for (final medicine in _book.medicines)
-              if (medicine.daysLeft(now) case final int days when days <= 3)
+              if (medicine.daysLeft(now) case final int days
+                  when days <= 3 && !medicine.shortCourse)
                 medicine,
           ],
           groupOf: _book.groupOf,

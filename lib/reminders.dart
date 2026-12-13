@@ -73,7 +73,8 @@ String _names(Iterable<String> names) {
 ///
 /// Dose times repeat daily, so the app does not need to be open for them.
 /// A follow-up is added only for open doses in the next two days,
-/// and refill warnings start three days before a supply runs out.
+/// and refill warnings start three days before a supply runs out (not for
+/// cold medicine or antibiotics, which end rather than get refilled).
 ///
 /// [snoozed] holds the doses the person put off with "나중에": their own
 /// snooze call replaces the automatic call-back.
@@ -167,6 +168,7 @@ List<Reminder> planReminders(
   }
 
   for (final medicine in book.medicines) {
+    if (medicine.shortCourse) continue;
     final left = medicine.daysLeft(now);
     if (left == null || left < 0 || left > 3) continue;
     var at = DateTime(now.year, now.month, now.day, 9);

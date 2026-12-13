@@ -394,6 +394,30 @@ void main() {
       }
     });
 
+    testWidgets('finished-supply question fits: ${size.label}', (tester) async {
+      await seed(textSize: size.name);
+      var book = const DoseBook();
+      for (final name in ['코대원포르테시럽', '아목시실린캡슐500mg', '록소프로펜나트륨정', '레바미피드정']) {
+        book = book.saveMedicine((
+          name: name,
+          note: '',
+          times: [(id: null, minute: 1200)],
+          refill: calendarDay(now),
+        ), now);
+      }
+      await YaksonPreferences().writeBook(book);
+      await open(tester, const Size(320, 640));
+      expect(find.text('약을 다 드셨어요?'), findsOneWidget);
+      await shot(tester, '${size.name}_320_16_finished');
+      await tester.tap(find.text('아직 더 먹어요'));
+      await tester.pumpAndSettle();
+      expect(find.text('며칠 더 드세요?'), findsOneWidget);
+      await shot(tester, '${size.name}_320_17_more_days');
+      await tester.tap(find.text('30일'));
+      await tester.pumpAndSettle();
+      expect(find.text('며칠 더 드세요?'), findsNothing);
+    });
+
     testWidgets('first-start name and family screen fit: ${size.label}', (
       tester,
     ) async {

@@ -76,10 +76,19 @@ class Medicine {
   /// The group to show the medicine in.
   MedicineGroup get kind => group ?? guessGroup(name) ?? MedicineGroup.other;
 
+  /// Cold medicine and antibiotics are taken for a few days and then end,
+  /// so 부기 does not send the person to the pharmacy for more; it asks on
+  /// the last day whether they are finished instead.
+  bool get shortCourse =>
+      kind == MedicineGroup.cold || kind == MedicineGroup.antibiotic;
+
   /// Days of supply left, or null when no refill day is set.
-  int? daysLeft(DateTime now) {
+  int? daysLeft(DateTime now) => active ? daysLeftOn(now) : null;
+
+  /// Days from [now] to the refill day, stopped or not; null with no day.
+  int? daysLeftOn(DateTime now) {
     final day = refill;
-    if (day == null || !active) return null;
+    if (day == null) return null;
     return calendarDay(day).difference(calendarDay(now)).inHours ~/ 24;
   }
 
@@ -436,6 +445,42 @@ class DoseBook {
           entry,
     ],
     history: _preserveMissed(medicine.id, now),
+    nextId: nextId,
+    visits: visits,
+  );
+
+  /// Active medicines whose supply ran out on or before today, grouped by
+  /// that day (oldest first): a bag from one visit is asked about at once.
+  List<({DateTime day, List<Medicine> medicines})> finished(DateTime now) {
+    final byDay = <DateTime, List<Medicine>>{};
+    for (final medicine in medicines) {
+      final left = medicine.daysLeft(now);
+      if (left == null || left > 0) continue;
+      byDay.putIfAbsent(calendarDay(medicine.refill!), () => []).add(medicine);
+    }
+    final days = byDay.keys.toList()..sort();
+    return [for (final day in days) (day: day, medicines: byDay[day]!)];
+  }
+
+  /// Sets the day the supply of the medicines in [ids] runs out; null
+  /// keeps them going with no day.
+  DoseBook withRefill(Set<int> ids, DateTime? refill) => DoseBook(
+    medicines: [
+      for (final entry in medicines)
+        if (ids.contains(entry.id))
+          Medicine(
+            entry.id,
+            entry.name,
+            entry.note,
+            entry.schedules,
+            active: entry.active,
+            refill: refill,
+            group: entry.group,
+          )
+        else
+          entry,
+    ],
+    history: history,
     nextId: nextId,
     visits: visits,
   );

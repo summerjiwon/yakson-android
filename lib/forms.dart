@@ -89,7 +89,15 @@ class _MedicineFormState extends State<MedicineForm> {
     for (final schedule in widget.medicine?.schedules ?? <MedicationSchedule>[])
       (id: schedule.id, minute: schedule.minute),
   ];
-  late DateTime? _refill = widget.medicine?.refill;
+  // A stopped medicine started again does not keep a day that has passed,
+  // or 부기 would ask at once whether it is finished.
+  late DateTime? _refill = switch (widget.medicine) {
+    final Medicine medicine
+        when !medicine.active &&
+            (medicine.daysLeftOn(widget.now()) ?? 1) <= 0 =>
+      null,
+    final medicine => medicine?.refill,
+  };
   late MedicineGroup? _group = widget.medicine?.group;
   late Uint8List? _photo = widget.photo;
   bool _photoChanged = false;
