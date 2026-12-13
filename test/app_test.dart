@@ -279,11 +279,21 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  /// The family screen: from 부기's stage it is behind the pillbox, so the
-  /// first screen stays 부기's alone.
+  /// The family screen: five quick taps on the coins of 부기's stage. No
+  /// other screen has a button to it.
   Future<void> family(WidgetTester tester) async {
-    if (find.text('가족 화면').evaluate().isEmpty) await tap(tester, '내 약통');
-    await tap(tester, '가족 화면');
+    final home = find.widgetWithText(TextButton, '홈');
+    if (home.evaluate().isNotEmpty) {
+      await tester.tap(home);
+      await tester.pumpAndSettle();
+    }
+    final coins = find.bySemanticsLabel(RegExp(r'^코인 \d+개. 오늘의 퀘스트'));
+    for (var i = 0; i < 5; i++) {
+      await tester.tap(coins);
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    await tester.pumpAndSettle();
+    expect(find.textContaining('· 가족 화면'), findsOneWidget);
   }
 
   /// The coins on 부기's stage open today's quests and the ranking.
@@ -1528,6 +1538,16 @@ void main() {
     expect(member['familyRelation'], '아들');
     expect(member['familyName'], '김민수');
     expect(member['familyPhone'], '01012345678');
+
+    // The phone's back key leads back to 부기's stage, and the pillbox has
+    // no button to the family screen any more.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('김순자 · 가족 화면'), findsNothing);
+    expect(find.text('밥 주기'), findsOneWidget);
+    await tap(tester, '내 약통');
+    expect(find.text('가족 화면'), findsNothing);
+    expect(find.text('어르신 화면'), findsNothing);
   });
 
   testWidgets('the ear check shows what was heard and why it stopped', (

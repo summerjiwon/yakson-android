@@ -365,7 +365,15 @@ void main() {
           await shot(tester, '${where}_10_settings');
           await back(tester);
 
-          await tapText(tester, '가족 화면');
+          // The family screen opens only from five quick coin taps.
+          await tapText(tester, '홈');
+          for (var i = 0; i < 5; i++) {
+            await tester.tap(
+              find.bySemanticsLabel(RegExp(r'^코인 \d+개. 오늘의 퀘스트')),
+            );
+            await tester.pump(const Duration(milliseconds: 150));
+          }
+          await tester.pumpAndSettle();
           await shot(tester, '${where}_11_family');
           await scrollDown(tester);
           await shot(tester, '${where}_12_family_bottom');

@@ -950,6 +950,12 @@ class _HomeState extends State<_Home> {
     setState(() => _family = true);
   }
 
+  /// Back to 부기's stage from the family screen.
+  void _leaveFamily() => setState(() {
+    _family = false;
+    _tab = 0;
+  });
+
   String? _labSent;
   DateTime? _labTried;
   bool _labBusy = false;
@@ -5426,133 +5432,140 @@ class _HomeState extends State<_Home> {
     final roomLine = _roomLine(now);
 
     final stage = !_family && _tab == 0;
-    return Scaffold(
-      body: SafeArea(
-        top: !stage,
-        child: Column(
-          children: [
-            if (!stage)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                child: Wrap(
-                  spacing: 8,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  alignment: WrapAlignment.spaceBetween,
-                  children: [
-                    Text(
-                      '부기야, 부탁해! 체험판',
-                      style: type(15, c: YaksonColor.secondary),
-                    ),
-                    if (!_family)
-                      TextButton.icon(
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(56, 56),
-                          backgroundColor: YaksonColor.boogiSubtle,
-                        ),
-                        onPressed: _voice,
-                        icon: const Icon(
-                          Icons.mic_rounded,
-                          color: YaksonColor.boogiText,
-                        ),
-                        label: Text(
-                          '부기야',
-                          style: type(
-                            17,
-                            w: FontWeight.w800,
-                            c: YaksonColor.boogiText,
+    return PopScope(
+      // The phone's back key leaves the family screen for 부기's stage
+      // instead of closing the app.
+      canPop: !_family,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _family) _leaveFamily();
+      },
+      child: Scaffold(
+        body: SafeArea(
+          top: !stage,
+          child: Column(
+            children: [
+              if (!stage)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Wrap(
+                    spacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    alignment: WrapAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        '부기야, 부탁해! 체험판',
+                        style: type(15, c: YaksonColor.secondary),
+                      ),
+                      if (!_family)
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(56, 56),
+                            backgroundColor: YaksonColor.boogiSubtle,
+                          ),
+                          onPressed: _voice,
+                          icon: const Icon(
+                            Icons.mic_rounded,
+                            color: YaksonColor.boogiText,
+                          ),
+                          label: Text(
+                            '부기야',
+                            style: type(
+                              17,
+                              w: FontWeight.w800,
+                              c: YaksonColor.boogiText,
+                            ),
                           ),
                         ),
-                      ),
-                    TextButton(
-                      style: TextButton.styleFrom(
-                        minimumSize: const Size(56, 56),
-                      ),
-                      // The senior's screen is 부기's stage, where every
-                      // day starts.
-                      onPressed: () => setState(() {
-                        if (_family) _tab = 0;
-                        _family = !_family;
-                      }),
-                      child: Text(
-                        _family ? '어르신 화면' : '가족 화면',
-                        style: type(
-                          17,
-                          w: FontWeight.w700,
-                          c: YaksonColor.brandStrong,
+                      // The family screen opens only from five quick taps on
+                      // the coins, so the senior's screens carry no button
+                      // to it. Inside, this leads back to 부기's stage.
+                      if (_family)
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(56, 56),
+                          ),
+                          onPressed: _leaveFamily,
+                          child: Text(
+                            '어르신 화면',
+                            style: type(
+                              17,
+                              w: FontWeight.w700,
+                              c: YaksonColor.brandStrong,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
-            Expanded(
-              child: _family
-                  ? FamilyPage(
-                      name: _name.isEmpty ? '엄마' : _name,
-                      now: now,
-                      book: _book,
-                      health: _health,
-                      onSettings: _openSettings,
-                      cautions: checkInteractions(_book.medicines),
-                      onReport: _sendReport,
-                      careOn: _careLink != null,
-                      notes: _notes.notes.length,
-                      onCare: _openCare,
-                      onNotes: _openNotes,
-                      proofs: _proofPhotos,
-                      family: _guardian,
-                      onFamily: _editGuardian,
-                    )
-                  : switch (_tab) {
-                      0 => _home(now, upcoming, homeLine),
-                      1 => BoogiRoom(
-                        now: now,
-                        state: _boogi,
-                        line: roomLine,
-                        onVoice: _boogi.voice
-                            ? () => _speak(roomLine.text)
-                            : null,
-                        steps: _missionSteps(now),
-                        onTalk: _talk,
-                        onShop: _openShop,
-                        onRanking: _openRanking,
-                      ),
-                      2 => HealthPage(
+              Expanded(
+                child: _family
+                    ? FamilyPage(
+                        name: _name.isEmpty ? '엄마' : _name,
                         now: now,
                         book: _book,
-                        log: _health,
-                        onChange: _saveHealth,
-                        onCheck: _checkSymptoms,
-                      ),
-                      _ => MedicineList(
-                        medicines: _book.medicines,
-                        photos: _photos,
-                        onAdd: _scan,
-                        onEdit: _editMedicine,
-                        onStop: _stopMedicine,
+                        health: _health,
                         onSettings: _openSettings,
-                        caution: _book.medicines.any((item) => item.active)
-                            ? CautionCard(
-                                cautions: checkInteractions(_book.medicines),
-                                onAskAi: _askAiAboutMedicines,
-                              )
-                            : null,
-                        extra: [
-                          VisitCard(
-                            now: now,
-                            visits: _book.upcomingVisits(now),
-                            hint: visitHint(_book, now),
-                            onAdd: _editVisit,
-                            onEdit: _editVisit,
-                          ),
-                        ],
-                      ),
-                    },
-            ),
-          ],
+                        cautions: checkInteractions(_book.medicines),
+                        onReport: _sendReport,
+                        careOn: _careLink != null,
+                        notes: _notes.notes.length,
+                        onCare: _openCare,
+                        onNotes: _openNotes,
+                        proofs: _proofPhotos,
+                        family: _guardian,
+                        onFamily: _editGuardian,
+                      )
+                    : switch (_tab) {
+                        0 => _home(now, upcoming, homeLine),
+                        1 => BoogiRoom(
+                          now: now,
+                          state: _boogi,
+                          line: roomLine,
+                          onVoice: _boogi.voice
+                              ? () => _speak(roomLine.text)
+                              : null,
+                          steps: _missionSteps(now),
+                          onTalk: _talk,
+                          onShop: _openShop,
+                          onRanking: _openRanking,
+                        ),
+                        2 => HealthPage(
+                          now: now,
+                          book: _book,
+                          log: _health,
+                          onChange: _saveHealth,
+                          onCheck: _checkSymptoms,
+                        ),
+                        _ => MedicineList(
+                          medicines: _book.medicines,
+                          photos: _photos,
+                          onAdd: _scan,
+                          onEdit: _editMedicine,
+                          onStop: _stopMedicine,
+                          onSettings: _openSettings,
+                          caution: _book.medicines.any((item) => item.active)
+                              ? CautionCard(
+                                  cautions: checkInteractions(_book.medicines),
+                                  onAskAi: _askAiAboutMedicines,
+                                )
+                              : null,
+                          extra: [
+                            VisitCard(
+                              now: now,
+                              visits: _book.upcomingVisits(now),
+                              hint: visitHint(_book, now),
+                              onAdd: _editVisit,
+                              onEdit: _editVisit,
+                            ),
+                          ],
+                        ),
+                      },
+              ),
+            ],
+          ),
         ),
+        bottomNavigationBar: _family || stage ? null : _navigation(),
       ),
-      bottomNavigationBar: _family || stage ? null : _navigation(),
     );
   }
 
