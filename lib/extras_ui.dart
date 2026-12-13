@@ -752,7 +752,8 @@ class _RankingPageState extends State<RankingPage> {
       3 => '🥉',
       _ => '${row.rank}위',
     };
-    final name = row.nickname.isEmpty ? row.participant : row.nickname;
+    // The server lists only rows with a name; never show a code.
+    final name = row.nickname.isEmpty ? '부기 친구' : row.nickname;
     return Padding(
       padding: const EdgeInsets.only(bottom: 8),
       child: Semantics(

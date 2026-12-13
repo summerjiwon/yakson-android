@@ -675,15 +675,19 @@ class _HomeState extends State<_Home> {
   String? _rankSent;
   bool _rankBusy = false;
 
-  /// Sends points to the online ranking when they changed.
+  /// Sends points to the online ranking when they changed, under the name
+  /// she gave when the app first started. Without a name nothing is sent:
+  /// the ranking lists names, never codes.
   Future<void> _pushRank() async {
     final settings = _settings;
     if (!_loaded || !settings.ranking || _rankBusy) return;
     if (settings.participant.isEmpty || settings.rankSecret.isEmpty) return;
+    final name = _name.trim();
+    if (name.isEmpty) return;
     final now = widget.now();
     final key = [
       settings.participant,
-      settings.nickname,
+      name,
       dayKey(weekStart(now)),
       _boogi.weekPoints(now),
       _boogi.points,
@@ -695,7 +699,7 @@ class _HomeState extends State<_Home> {
       await _rankingServer.submit(
         participant: settings.participant,
         secret: settings.rankSecret,
-        nickname: settings.nickname,
+        nickname: name,
         boogi: _boogi,
         now: now,
       );
@@ -708,10 +712,19 @@ class _HomeState extends State<_Home> {
   }
 
   Future<bool> _joinRanking() async {
+    if (_name.trim().isEmpty) {
+      await _editName();
+      if (!mounted) return false;
+      if (_name.trim().isEmpty) {
+        _notice('순위표에 나올 성함을 먼저 적어 주세요.');
+        return false;
+      }
+    }
     if (!await _ask(
           '온라인 순위에 참여할까요?',
-          '참여 코드, 별명, 리워드 포인트, 부기 레벨만 순위 서버에 올라가요. '
-              '이름, 전화번호, 약과 건강 기록은 올라가지 않아요. 언제든 그만둘 수 있어요.',
+          '순위표에 성함(${_name.trim()}), 리워드 포인트, 부기 레벨이 올라가 '
+              '함께하는 분들이 서로 볼 수 있어요. 전화번호, 약과 건강 기록은 '
+              '올라가지 않아요. 언제든 그만둘 수 있어요.',
           '참여하기',
         ) ||
         !mounted) {
@@ -866,8 +879,9 @@ class _HomeState extends State<_Home> {
                     child: Text(
                       '운영 기관(부기 관리자)이 누가 함께하시는지와 코인 순위를 볼 수 '
                       '있게, 이름·코인·연결한 가족 한 명(호칭·이름·전화번호)·최근 7일 '
-                      '복약률을 보내도 될까요? 약 이름, 건강 기록, 사진, 목소리, 위치는 '
-                      '보내지 않아요. 설정에서 언제든 그만 보낼 수 있어요.',
+                      '복약률을 보내도 될까요? 부기 순위표에도 이 이름과 포인트가 나와 '
+                      '함께하는 분들이 서로 볼 수 있어요. 약 이름, 건강 기록, 사진, '
+                      '목소리, 위치는 보내지 않아요. 설정에서 언제든 그만 보낼 수 있어요.',
                       style: type(17, c: YaksonColor.body, height: 1.4),
                     ),
                   ),
@@ -913,13 +927,20 @@ class _HomeState extends State<_Home> {
       shareMember: agreed == true,
     );
     if (agreed == true) {
-      settings = settings.withParticipant(Random.secure());
+      // The same agreement puts her name on 부기's ranking.
+      settings = settings
+          .withParticipant(Random.secure())
+          .copyWith(ranking: true);
       if (settings.rankSecret.isEmpty) {
         settings = settings.copyWith(rankSecret: newRankSecret());
       }
     }
     await _saveSettings(settings);
-    if (agreed == true) unawaited(_syncMember(report: again));
+    if (agreed == true) {
+      unawaited(_syncMember(report: again));
+      _rankSent = null;
+      unawaited(_pushRank());
+    }
   }
 
   /// Turns sending to the operator on (asks first) or off (deletes the
@@ -2240,7 +2261,6 @@ class _HomeState extends State<_Home> {
         line: line,
         next: nextLabel,
         onRecord: due.isEmpty ? null : () => _record(due),
-        onVoice: _voice,
         onToday: _openToday,
         onCoins: _openCoins,
         onTab: _openTab,
@@ -2258,7 +2278,6 @@ class _HomeState extends State<_Home> {
         onScan: _book.medicines.isEmpty ? _scan : null,
         onScene: (scene) =>
             unawaited(_saveBoogi(_boogi.copyWith(scene: scene))),
-        listening: _boogi.ear && _listener != null,
         weather: _weather,
         onWeather: () =>
             _say(BoogiLine(BoogiArt.teacher.asset, _weather?.report ?? '')),
@@ -2457,6 +2476,7 @@ class _HomeState extends State<_Home> {
     if (name != null && mounted) {
       await _write(() => _prefs.writeName(name), () => _name = name);
       unawaited(_syncMember());
+      unawaited(_pushRank());
     }
   }
 
@@ -3270,6 +3290,8 @@ class _HomeState extends State<_Home> {
       builder: (_) => VoiceSheet(listen: listen),
     );
     if (heard == null || !mounted) return;
+    // 부기 answers on its stage, where the words can be read.
+    if (_tab != 0 && !_family) setState(() => _tab = 0);
     await _command(heard);
   }
 
@@ -3853,7 +3875,6 @@ class _HomeState extends State<_Home> {
     final json = reportText(
       buildReport(
         participant: settings.participant,
-        nickname: settings.nickname,
         now: now,
         book: _book,
         health: _health,
@@ -4414,43 +4435,6 @@ class _HomeState extends State<_Home> {
     );
   }
 
-  Future<void> _editNickname() async {
-    var draft = _settings.nickname;
-    final name = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        scrollable: true,
-        title: const Text('순위표 별명'),
-        content: TextFormField(
-          initialValue: draft,
-          maxLength: 10,
-          onChanged: (value) => draft = value,
-          decoration: const InputDecoration(
-            labelText: '별명',
-            hintText: '예: 해운대 부기',
-            helperText: '실명이나 전화번호는 넣지 마세요. 비우면 참여 코드로 나와요.',
-            helperMaxLines: 3,
-          ),
-        ),
-        actions: [
-          _dialogCancel(context),
-          YaksonButton(
-            '저장',
-            minHeight: 56,
-            size: 18,
-            onPressed: () => Navigator.pop(context, draft.trim()),
-          ),
-        ],
-      ),
-    );
-    if (name == null || !mounted) return;
-    final settings = _settings.copyWith(nickname: name);
-    await _write(
-      () => _prefs.writeSettings(settings),
-      () => _settings = settings,
-    );
-  }
-
   Future<void> _clearAiKey() async {
     final settings = _settings.copyWith(aiKey: '');
     await _write(
@@ -4644,10 +4628,6 @@ class _HomeState extends State<_Home> {
                 _notice('부기 AI를 껐어요. 다시 쓰면 그때 한 번 더 여쭤볼게요.');
                 if (context.mounted) refresh(() {});
               },
-              onNickname: () async {
-                await _editNickname();
-                if (context.mounted) refresh(() {});
-              },
               onRanking: (on) async {
                 if (on) {
                   await _joinRanking();
@@ -4698,7 +4678,6 @@ class _HomeState extends State<_Home> {
     required VoidCallback onAiKey,
     required VoidCallback onClearAi,
     required VoidCallback onStopAi,
-    required VoidCallback onNickname,
     required ValueChanged<bool> onRanking,
     required VoidCallback onLabJoin,
     required VoidCallback onLabProfile,
@@ -5095,16 +5074,16 @@ class _HomeState extends State<_Home> {
               minTileHeight: 64,
               title: Text('온라인 순위 참여', style: type(20, w: FontWeight.w800)),
               subtitle: Text(
-                '참여 코드·별명·포인트·레벨만 올라가요.',
+                '성함·포인트·레벨이 올라가요.',
                 style: type(17, c: YaksonColor.secondary),
               ),
               value: _settings.ranking,
               onChanged: onRanking,
             ),
             Text(
-              _settings.nickname.trim().isEmpty
-                  ? '순위표에는 참여 코드로 나와요. 별명을 정하면 별명으로 나와요.'
-                  : '순위표에 "${_settings.nickname.trim()}"(으)로 나와요.',
+              _name.trim().isEmpty
+                  ? '순위표에 나올 성함이 아직 없어요. 성함을 적으면 그 이름으로 나와요.'
+                  : '순위표에 "${_name.trim()}"(으)로 나와요.',
               style: type(18, c: YaksonColor.secondary),
             ),
             if (_settings.participant.isNotEmpty) ...[
@@ -5116,12 +5095,12 @@ class _HomeState extends State<_Home> {
             ],
             const SizedBox(height: 12),
             YaksonButton(
-              _settings.nickname.trim().isEmpty ? '별명 정하기' : '별명 바꾸기',
+              _name.trim().isEmpty ? '성함 적기' : '성함 바꾸기',
               minHeight: 56,
               size: 18,
               background: YaksonColor.boogiSubtle,
               foreground: YaksonColor.boogiText,
-              onPressed: onNickname,
+              onPressed: onName,
             ),
           ],
         ),

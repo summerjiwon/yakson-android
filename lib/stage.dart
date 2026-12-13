@@ -122,7 +122,6 @@ class BoogiStage extends StatefulWidget {
     required this.now,
     required this.boogi,
     required this.line,
-    required this.onVoice,
     required this.onToday,
     required this.onTab,
     required this.onPet,
@@ -132,7 +131,6 @@ class BoogiStage extends StatefulWidget {
     this.onRecord,
     this.onScan,
     this.onScene,
-    this.listening = false,
     this.speak,
     this.talking,
     this.weather,
@@ -153,7 +151,6 @@ class BoogiStage extends StatefulWidget {
 
   /// Records the doses that are due now, or null when none are.
   final VoidCallback? onRecord;
-  final VoidCallback onVoice;
   final VoidCallback onToday;
   final ValueChanged<int> onTab;
 
@@ -180,9 +177,6 @@ class BoogiStage extends StatefulWidget {
 
   /// Saves the place 부기 stands in.
   final ValueChanged<int>? onScene;
-
-  /// The phone is listening for "부기야".
-  final bool listening;
 
   /// Today's weather: rain or snow falls on the stage, and the clock row
   /// shows it. Tapping it has 부기 read the weather.
@@ -269,23 +263,39 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   final _fx = <_Fx>[];
   DateTime _lastTouch = DateTime.now();
 
-  /// Quick taps on the clock in a row, and when the last one was.
+  /// Taps in a row on the clock or the weather that open the settings.
+  static const settingsTaps = 7;
+
+  /// Quick taps on the clock or the weather in a row, and when the last
+  /// one was. Shown as a countdown under the clock from the second tap, so
+  /// it is plain how many are left.
   int _clockTaps = 0;
   DateTime? _clockTapAt;
+  Timer? _clockHint;
 
-  void _tapClock() {
+  /// Returns whether this tap starts a new row, so the weather is read out
+  /// once and not again on every tap that follows.
+  bool _tapClock() {
+    final open = widget.onClockTaps;
+    if (open == null) return true;
     final now = DateTime.now();
     final last = _clockTapAt;
     _clockTapAt = now;
-    _clockTaps =
-        last != null && now.difference(last) < const Duration(milliseconds: 800)
-        ? _clockTaps + 1
-        : 1;
-    if (_clockTaps >= 10) {
-      _clockTaps = 0;
+    final first =
+        last == null ||
+        now.difference(last) > const Duration(milliseconds: 1500);
+    _clockHint?.cancel();
+    if (!first && _clockTaps + 1 >= settingsTaps) {
+      setState(() => _clockTaps = 0);
       _clockTapAt = null;
-      widget.onClockTaps?.call();
+      open();
+      return false;
     }
+    setState(() => _clockTaps = first ? 1 : _clockTaps + 1);
+    _clockHint = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _clockTaps = 0);
+    });
+    return first;
   }
 
   int _coinTaps = 0;
@@ -485,7 +495,15 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    for (final timer in [_typing, _hold, _back, _life, _gulls, _coinWait]) {
+    for (final timer in [
+      _typing,
+      _hold,
+      _back,
+      _life,
+      _gulls,
+      _coinWait,
+      _clockHint,
+    ]) {
       timer?.cancel();
     }
     for (final fx in _fx) {
@@ -1079,7 +1097,9 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                         excludeSemantics: true,
                         child: GestureDetector(
                           behavior: HitTestBehavior.opaque,
-                          onTap: widget.onClockTaps == null ? null : _tapClock,
+                          onTap: widget.onClockTaps == null
+                              ? null
+                              : () => _tapClock(),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             mainAxisSize: MainAxisSize.min,
@@ -1097,7 +1117,9 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                                 fit: BoxFit.scaleDown,
                                 alignment: Alignment.centerLeft,
                                 child: Text(
-                                  date,
+                                  _clockTaps >= 2
+                                      ? '설정까지 ${settingsTaps - _clockTaps}번 더'
+                                      : date,
                                   maxLines: 1,
                                   style: type(15, w: FontWeight.w700, c: soft),
                                 ),
@@ -1114,7 +1136,9 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                             '${weather.temp.round()}도. 누르면 부기가 알려 줘요',
                         onTap: () {
                           _lastTouch = DateTime.now();
-                          widget.onWeather?.call();
+                          // Taps on the weather count toward the settings
+                          // too; 부기 reads it out on the first one only.
+                          if (_tapClock()) widget.onWeather?.call();
                         },
                         color: night
                             ? const Color(0x33FFFFFF)
@@ -1372,50 +1396,6 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
               ),
             ),
           ),
-          if (widget.listening)
-            Positioned(
-              top: 4,
-              left: 0,
-              right: 0,
-              child: IgnorePointer(
-                child: Center(
-                  child: MediaQuery.withClampedTextScaling(
-                    maxScaleFactor: 1.3,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: const Color(0xD9FFFFFF),
-                        borderRadius: BorderRadius.circular(999),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(
-                              Icons.hearing_rounded,
-                              size: 18,
-                              color: YaksonColor.boogiText,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(
-                              '"부기야" 하고 불러 보세요',
-                              style: type(
-                                15,
-                                w: FontWeight.w800,
-                                c: YaksonColor.boogiText,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
           for (final fx in _fx)
             AnimatedBuilder(
               animation: fx.motion,
@@ -1668,35 +1648,6 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                 onTap: () => widget.onTab(2),
               ),
               _DockButton(
-                label: '부기야',
-                icon: Transform.translate(
-                  offset: const Offset(0, -12),
-                  child: Container(
-                    width: 60,
-                    height: 60,
-                    decoration: BoxDecoration(
-                      color: YaksonColor.boogi,
-                      shape: BoxShape.circle,
-                      border: Border.all(color: Colors.white, width: 4),
-                      boxShadow: const [
-                        BoxShadow(color: Color(0x44000000), blurRadius: 10),
-                      ],
-                    ),
-                    child: const Icon(
-                      Icons.mic_rounded,
-                      size: 30,
-                      color: YaksonColor.boogiText,
-                    ),
-                  ),
-                ),
-                onTap: () {
-                  _touched();
-                  setState(() => _pose = 'good');
-                  widget.onVoice();
-                },
-                strong: true,
-              ),
-              _DockButton(
                 label: '부기',
                 icon: boogiPicture(BoogiArt.facePleased.asset, 28),
                 onTap: () => widget.onTab(1),
@@ -1719,13 +1670,11 @@ class _DockButton extends StatelessWidget {
     required this.label,
     required this.icon,
     required this.onTap,
-    this.strong = false,
   });
 
   final String label;
   final Widget icon;
   final VoidCallback onTap;
-  final bool strong;
 
   @override
   Widget build(BuildContext context) => Expanded(
@@ -1745,11 +1694,7 @@ class _DockButton extends StatelessWidget {
               child: Text(
                 label,
                 maxLines: 1,
-                style: type(
-                  15,
-                  w: FontWeight.w800,
-                  c: strong ? YaksonColor.boogiText : YaksonColor.body,
-                ),
+                style: type(15, w: FontWeight.w800, c: YaksonColor.body),
               ),
             ),
           ],

@@ -296,6 +296,15 @@ void main() {
     expect(find.textContaining('· 가족 화면'), findsOneWidget);
   }
 
+  /// "부기야" by hand: 부기's stage has no button for it, the screens past it
+  /// do. 부기 answers back on the stage.
+  Future<void> voice(WidgetTester tester) async {
+    if (find.widgetWithText(TextButton, '홈').evaluate().isEmpty) {
+      await tap(tester, '내 약통');
+    }
+    await tap(tester, '부기야');
+  }
+
   /// The coins on 부기's stage open today's quests and the ranking.
   Future<void> coinPage(WidgetTester tester) async {
     await tester.tap(find.bySemanticsLabel(RegExp(r'^코인 \d+개. 오늘의 퀘스트')));
@@ -665,7 +674,7 @@ void main() {
 
     cared.clear();
     heard.add('부기야 가슴이 아파');
-    await tap(tester, '부기야');
+    await voice(tester);
     final pain =
         jsonDecode(cared.firstWhere((r) => r.url.host == 'ntfy.sh').body)
             as Map<String, dynamic>;
@@ -855,9 +864,11 @@ void main() {
   ) async {
     final prefs = YaksonPreferences();
     await prefs.writeBoogi(const BoogiState().rewardDose('a/2026-12-02', now));
+    // An old nickname is no longer used: the ranking shows her name.
     await prefs.writeSettings(
       const AppSettings(nameAsked: true, nickname: '해운대 부기'),
     );
+    await prefs.writeName('김순자');
     await open(tester);
     await tap(tester, '부기');
     await tap(tester, '순위 보기');
@@ -866,6 +877,7 @@ void main() {
 
     await tap(tester, '순위에 참여하기');
     expect(find.text('온라인 순위에 참여할까요?'), findsOneWidget);
+    expect(seen('순위표에 성함(김순자)'), findsOneWidget);
     final settings = (await prefs.read()).settings;
     expect(settings.ranking, isFalse, reason: 'not before agreeing');
     board = [
@@ -885,7 +897,7 @@ void main() {
     board.add({
       'rank': 2,
       'participant': saved.participant,
-      'nickname': '해운대 부기',
+      'nickname': '김순자',
       'points': 10,
       'level': 1,
     });
@@ -895,7 +907,7 @@ void main() {
     expect(submit.headers['apikey'], RankingServer.publishableKey);
     final body = jsonDecode(submit.body) as Map<String, dynamic>;
     expect(body['p_participant'], saved.participant);
-    expect(body['p_nickname'], '해운대 부기');
+    expect(body['p_nickname'], '김순자');
     expect(body['p_week_start'], '2026-11-30');
     expect(
       body['p_week_points'],
@@ -907,7 +919,8 @@ void main() {
     await tap(tester, '전체');
     await tap(tester, '이번 주');
     expect(find.text('나는 2명 중 2등이에요!'), findsOneWidget);
-    expect(find.text('해운대 부기 (나)'), findsOneWidget);
+    expect(find.text('김순자 (나)'), findsOneWidget);
+    expect(find.textContaining('BG-'), findsNothing);
     expect(find.text('광안리 할매'), findsOneWidget);
   });
 
@@ -1163,7 +1176,9 @@ void main() {
       ..add('오늘 날씨 좋다')
       ..add('부기야 물 한 잔 마셨어');
     await open(tester);
-    expect(find.text('"부기야" 하고 불러 보세요'), findsOneWidget);
+    // 부기 listens without a "call me" sign: dialects vary too much for it
+    // to promise anything.
+    expect(find.textContaining('하고 불러 보세요'), findsNothing);
     for (var i = 0; i < 4; i++) {
       await tester.pump(const Duration(seconds: 1));
       await tester.pumpAndSettle();
@@ -1395,17 +1410,42 @@ void main() {
     expect((await prefs.read()).settings.prepared, isTrue);
   });
 
-  testWidgets('ten quick taps on the clock open the settings', (tester) async {
+  testWidgets('seven taps on the clock or the weather open the settings', (
+    tester,
+  ) async {
+    sky = forecast(0, 3, 6, 1, 0);
     await open(tester, clock: () => DateTime(2026, 12, 2, 18, 5));
     final clock = find.text('오후 6:05');
-    for (var i = 0; i < 9; i++) {
+    // An unhurried pace still counts, and the countdown shows what is left.
+    for (var i = 0; i < 6; i++) {
       await tester.tap(clock);
-      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump(const Duration(milliseconds: 900));
     }
+    expect(find.text('설정까지 1번 더'), findsOneWidget);
     expect(find.text('설정'), findsNothing);
     await tester.tap(clock);
     await tester.pumpAndSettle();
     expect(find.text('설정'), findsOneWidget);
+    await tap(tester, '뒤로');
+
+    // A pause starts over, and the countdown goes away.
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.textContaining('설정까지'), findsNothing);
+
+    // The weather counts too; 부기 reads it out once, not on every tap.
+    final weather = find.text('맑음 3°');
+    final said = spoken.length;
+    for (var i = 0; i < 3; i++) {
+      await tester.tap(weather);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    for (var i = 0; i < 4; i++) {
+      await tester.tap(clock);
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('설정'), findsOneWidget);
+    expect(spoken.length - said, 1);
   });
 
   testWidgets('the first start asks the name and whether to send it', (
@@ -1435,6 +1475,15 @@ void main() {
     expect(member['name'], '김순자');
     expect(member['familyPhone'], isNull);
     expect(member.keys, isNot(contains('medicines')));
+    // The same agreement puts her name on 부기's ranking.
+    expect(saved.settings.ranking, isTrue);
+    final rank = ranked.lastWhere(
+      (request) => request.url.path.endsWith('boogi_submit'),
+    );
+    expect(
+      (jsonDecode(rank.body) as Map<String, dynamic>)['p_nickname'],
+      '김순자',
+    );
 
     // Asked once only.
     await tester.pumpWidget(const SizedBox.shrink());
@@ -1465,8 +1514,13 @@ void main() {
     final saved = await YaksonPreferences().read();
     expect(saved.name, '박말순');
     expect(saved.settings.shareMember, isFalse);
+    expect(saved.settings.ranking, isFalse);
     expect(
-      ranked.where((request) => request.url.path.contains('boogi_member')),
+      ranked.where(
+        (request) =>
+            request.url.path.contains('boogi_member') ||
+            request.url.path.endsWith('boogi_submit'),
+      ),
       isEmpty,
     );
   });
@@ -1642,7 +1696,7 @@ void main() {
     await tap(tester, '나중에');
 
     heard.add('부기야 약 봉지 찍어줘');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect(find.text('사진 없이 직접 입력하기'), findsOneWidget);
   });
 
@@ -1661,7 +1715,7 @@ void main() {
     expect(spoken.last, startsWith('오늘 비, 지금 9도예요.'));
 
     heard.add('부기야 오늘 날씨 어때');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect(spoken.last, contains('낮 최고 11도'));
 
     await tap(tester, '내 약통');
@@ -1720,7 +1774,7 @@ void main() {
 
     await tap(tester, '홈');
     heard.add('부기야 병원 언제 가');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect(spoken.last, '다음 병원은 내일 오전 10:00 동네 내과예요. 공복으로 가기.');
 
     await family(tester);
@@ -1911,11 +1965,11 @@ void main() {
     final prefs = await oneMedicine();
     await open(tester);
     heard.add('부기야 다음 약 뭐야');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect(spoken.last, contains('다음 약은 오전 8:30 혈압약'));
 
     heard.add('부기야 약 먹었어');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect(
       (await prefs.read()).book.onDay(now).single.status(now),
       DoseStatus.taken,
@@ -1923,17 +1977,17 @@ void main() {
     expect(spoken.last, contains('혈압약 잘 드셨어요'));
 
     heard.add('물 한 잔 마셨어');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect((await prefs.read()).health.on(now).water, 1);
 
     // What the keywords do not understand goes to 부기 AI, asked once.
     heard.add('노래 불러 줘');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect(find.text('부기 AI를 쓸까요?'), findsOneWidget);
     await tap(tester, '나중에');
     expect(spoken.last, contains('"노래 불러 줘"라고 들었어요'));
     heard.add('딸기 먹고 싶다');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect(find.text('부기 AI를 쓸까요?'), findsNothing);
     expect(
       spoken.last,
@@ -1972,7 +2026,7 @@ void main() {
       },
     );
     heard.add('딸 생각이 나네');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect(find.text('부기 AI를 쓸까요?'), findsOneWidget);
     await tap(tester, '쓸게요');
     expect(spoken.last, '따님 생각이 나셨군요. 이따 전화 한번 드려 볼까요?');
@@ -1980,14 +2034,14 @@ void main() {
     expect(calls, isEmpty, reason: 'talk about a daughter is not a call');
 
     heard.add('아까 아침 거 챙겨 먹었어');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect(
       (await prefs.read()).book.onDay(now).single.status(now),
       DoseStatus.taken,
     );
 
     heard.add('공원 한 바퀴 30분 돌고 왔지');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect((await prefs.read()).health.on(now).walk, 30);
     final last = jsonDecode(requests.last.body)['request'] as Map;
     expect(
@@ -2003,7 +2057,7 @@ void main() {
 
     // When 부기 AI cannot answer, the keywords still work.
     heard.add('물 한 잔 마셨어');
-    await tap(tester, '부기야');
+    await voice(tester);
     expect((await prefs.read()).health.on(now).water, 1);
   });
 

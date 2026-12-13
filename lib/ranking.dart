@@ -27,7 +27,8 @@ class RankException implements Exception {
 
 /// The living-lab ranking server (Supabase).
 ///
-/// Only the participant code, the optional nickname, reward points and
+/// Only the participant code, her name (the one she gave when the app
+/// first started, shown to the others on the ranking), reward points and
 /// 부기's level are sent. The tables are closed; the app can only call the
 /// three functions below, and a random secret kept on the phone stops
 /// anyone else from changing this participant's row.
