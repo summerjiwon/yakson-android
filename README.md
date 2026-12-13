@@ -116,6 +116,16 @@ AI 대화, 처방전 사진 읽기, AI 약 확인은 Google의 **Gemini API**를
 - **서버**: `supabase/migrations/20261213090000_boogi_members.sql`의 `boogi_members` 테이블. API로는 닫혀 있고, 앱은 `boogi_member_sync`(6시간마다, 바뀌면 1분 안에)와 `boogi_member_leave`(그만 보내기)만 부르며, 휴대폰의 무작위 비밀값 해시가 맞아야 자기 줄을 고치거나 지울 수 있습니다. 5000명이 넘으면 새 줄을 받지 않습니다.
 - 사이트를 바꾸면 `admin/index.html`을 `gh-pages` 브랜치의 `index.html`로 복사해 올립니다.
 
+## 웹 체험판 (아이폰·컴퓨터)
+
+주소: **https://summerjiwon.github.io/yakson-android/app/** (`gh-pages` 브랜치의 `app/`). 아이폰은 애플 서명 없이 앱을 깔 수 없어서(무료 Apple ID 서명은 컴퓨터가 필요하고 7일마다 다시 설치), 같은 코드를 웹으로 만들어 사파리에서 엽니다. 공유 버튼 > **홈 화면에 추가**를 누르면 '부기' 아이콘으로 앱처럼 열립니다.
+
+- **되는 것**: 처음 이름, 부기 무대·날씨, 약 직접 입력과 약 봉지 사진 읽기(부기 AI), 오늘 약 먹었어요, 코인·퀘스트·순위, 건강 달력, 부기 키우기, 설정(시계·날씨 7번), 부기 목소리(사파리는 화면을 한 번 누른 뒤부터 소리가 납니다).
+- **안 되는 것**: 약 시간 알림과 부기 전화, "부기야" 음성(버튼과 부르기 모두), 가족 목소리 녹음, 부기 귀. 브라우저가 앱을 깨우지 못하고, 앱이 쓰는 휴대폰 음성 인식이 웹에는 없기 때문입니다. 시범 운영은 안드로이드 앱으로 합니다.
+- 기록은 그 브라우저(사파리 방문 기록)에만 남아서, 방문 기록을 지우면 처음부터 시작합니다.
+- 부기 AI 서버(`supabase/functions/boogi-ai`)는 이 주소(`https://summerjiwon.github.io`)에서 온 브라우저 요청에만 CORS 머리글을 붙입니다. 휴대폰 앱은 Origin을 보내지 않아 그대로입니다.
+- 다시 만들기(안드로이드 저장소의 `web/` 사용): `flutter build web --release --no-web-resources-cdn --base-href /yakson-android/app/` 뒤 `build/web`을 `gh-pages` 브랜치의 `app/`으로 복사해 올립니다. `--no-web-resources-cdn`은 화면 엔진(CanvasKit)을 Google 서버 대신 같은 주소에서 받게 합니다.
+
 ## 리빙랩 운영 화면
 
 `admin/lab.html`을 브라우저로 엽니다(설치나 서버 필요 없음). 관리자 사이트 주소 뒤에 `lab.html`을 붙여 열어도 됩니다.

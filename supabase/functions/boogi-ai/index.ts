@@ -8,6 +8,9 @@
 // few Flash models is allowed, only the fields the app uses are passed on,
 // and each phone has a daily limit (public.boogi_ai_take). Nothing the
 // person sends is stored.
+//
+// The web trial (GitHub Pages) calls from a browser, so that one origin gets
+// CORS headers. Phones send no Origin and are not affected.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 
 const PUBLISHABLE_KEY = "sb_publishable_PNaF5Y3GUznceaxcNtAeIg_MYWK9vaq";
@@ -21,6 +24,19 @@ const FIELDS = ["contents", "systemInstruction", "generationConfig"];
 const MAX_BODY = 8 * 1024 * 1024;
 const MAX_OUTPUT = 4096;
 const DEVICE = /^[A-Za-z0-9-]{4,40}$/;
+const WEB_ORIGINS = new Set(["https://summerjiwon.github.io"]);
+
+function cors(req: Request): Record<string, string> {
+  const origin = req.headers.get("origin") ?? "";
+  if (!WEB_ORIGINS.has(origin)) return {};
+  return {
+    "access-control-allow-origin": origin,
+    "access-control-allow-methods": "POST, OPTIONS",
+    "access-control-allow-headers": "apikey, authorization, content-type, x-boogi-device, x-client-info",
+    "access-control-max-age": "86400",
+    vary: "Origin",
+  };
+}
 
 function answer(status: number, error: string): Response {
   return new Response(
@@ -64,6 +80,16 @@ async function geminiKey(): Promise<string | null> {
 }
 
 Deno.serve(async (req: Request) => {
+  const headers = cors(req);
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: headers["access-control-allow-origin"] ? 204 : 403, headers });
+  }
+  const response = await handle(req);
+  for (const [name, value] of Object.entries(headers)) response.headers.set(name, value);
+  return response;
+});
+
+async function handle(req: Request): Promise<Response> {
   if (req.method !== "POST") return answer(405, "METHOD_NOT_ALLOWED");
   if (req.headers.get("apikey") !== PUBLISHABLE_KEY) {
     return answer(401, "UNAUTHENTICATED");
@@ -138,4 +164,4 @@ Deno.serve(async (req: Request) => {
   } catch {
     return answer(504, "UPSTREAM_TIMEOUT");
   }
-});
+}
