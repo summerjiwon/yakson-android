@@ -34,6 +34,7 @@ class AppSettings {
     this.aiAgreed = false,
     this.textSize = '',
     this.askedKinds = const [],
+    this.prepared = false,
   });
 
   /// The family's own Google AI Studio (Gemini) API key, kept only on this
@@ -85,6 +86,10 @@ class AppSettings {
   /// place is not asked again every time the app opens.
   final List<String> askedKinds;
 
+  /// "부기 준비하기" (the phone's permissions) was offered once on this
+  /// phone; later it is in the settings.
+  final bool prepared;
+
   /// 부기 tells today's weather in [district], read from Open-Meteo.
   final bool weather;
 
@@ -134,6 +139,7 @@ class AppSettings {
     bool? aiAgreed,
     String? textSize,
     List<String>? askedKinds,
+    bool? prepared,
   }) => AppSettings(
     aiKey: aiKey ?? this.aiKey,
     aiModel: aiModel ?? this.aiModel,
@@ -154,6 +160,7 @@ class AppSettings {
     aiAgreed: aiAgreed ?? this.aiAgreed,
     textSize: textSize ?? this.textSize,
     askedKinds: askedKinds ?? this.askedKinds,
+    prepared: prepared ?? this.prepared,
   );
 
   /// Gives the phone a participant code the first time it is needed.
@@ -199,6 +206,7 @@ class AppSettings {
         for (final name in json['askedKinds'] as List? ?? const [])
           if (name is String) name,
       ],
+      prepared: json['prepared'] as bool? ?? false,
     );
   }
 
@@ -222,6 +230,7 @@ class AppSettings {
     'aiAgreed': aiAgreed,
     'textSize': textSize,
     'askedKinds': askedKinds,
+    'prepared': prepared,
   };
 }
 

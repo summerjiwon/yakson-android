@@ -27,7 +27,13 @@ object EarModel {
         Part("encoder.int8.onnx", 70784728, "8b196d723421a0513c98ec25da2c43420c029e817f5e4a90b29ff80291c0af2b"),
     )
 
-    private val total = parts.sumOf { it.size }
+    val total = parts.sumOf { it.size }
+
+    /** How much of the model is on the phone, finished or not. */
+    fun have(context: Context): Long = parts.sumOf { part ->
+        val file = file(context, part.name)
+        if (file.length() == part.size) part.size else File(dir(context), part.name + ".part").length()
+    }
 
     fun dir(context: Context) = File(context.filesDir, "ear-ko-2024-06-24")
 
@@ -37,9 +43,13 @@ object EarModel {
     fun ready(context: Context) = parts.all { file(context, it.name).length() == it.size }
 
     /** Whether the phone is on mobile data or another network that may cost money. */
-    fun metered(context: Context): Boolean {
+    fun metered(context: Context): Boolean = try {
         val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        return connectivity.isActiveNetworkMetered
+        connectivity.isActiveNetworkMetered
+    } catch (_: Exception) {
+        // Not known (the permission to ask was missing before 0.3.1): the
+        // person is asked rather than data used.
+        true
     }
 
     /**
@@ -112,6 +122,29 @@ object EarModel {
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun stage(context: Context) = File(context.filesDir, "ear-stage")
+
+    private fun crashFile(context: Context) = File(context.filesDir, "ear-crashes")
+
+    /**
+     * The step the speech engine is in while a crash in it would end the
+     * whole app (loading, hearing), kept on disk so the next start knows.
+     */
+    fun mark(context: Context): String? =
+        stage(context).takeIf { it.exists() }?.let { runCatching { it.readText() }.getOrNull() ?: "?" }
+
+    fun mark(context: Context, step: String?) {
+        runCatching { if (step == null) stage(context).delete() else stage(context).writeText(step) }
+    }
+
+    /** How many times in a row the engine ended the app. */
+    fun crashes(context: Context): Int =
+        runCatching { crashFile(context).readText().trim().toInt() }.getOrDefault(0)
+
+    fun crashes(context: Context, times: Int) {
+        runCatching { if (times == 0) crashFile(context).delete() else crashFile(context).writeText("$times") }
     }
 
     private fun sha256(file: File): String {

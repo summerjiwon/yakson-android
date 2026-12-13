@@ -47,6 +47,11 @@ class EarService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    override fun onCreate() {
+        super.onCreate()
+        alive = true
+    }
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == STOP) {
             stopSelf()
@@ -61,9 +66,10 @@ class EarService : Service() {
             } else {
                 startForeground(ID, notification)
             }
-        } catch (_: Exception) {
+        } catch (error: Exception) {
             // Not allowed now (no microphone permission, or not opened from
             // the app): nothing listens.
+            problem = "startForeground: $error"
             stopSelf()
             tell("off")
             return START_NOT_STICKY
@@ -88,16 +94,32 @@ class EarService : Service() {
     }
 
     override fun onDestroy() {
+        alive = false
         running = false
         worker?.interrupt()
         worker = null
         wake?.let { if (it.isHeld) it.release() }
         wake = null
-        tell("off")
+        // A failure stays told, so the app can offer to try again.
+        if (state != "failed") tell("off")
         super.onDestroy()
     }
 
     private fun work() {
+        // The app closing by itself last time while the engine loaded or
+        // heard (native code can end the whole app) is told, not repeated.
+        val crashed = EarModel.mark(this)
+        if (crashed != null) {
+            EarModel.mark(this, null)
+            val times = EarModel.crashes(this) + 1
+            EarModel.crashes(this, times)
+            problem = "crashed while $crashed ($times)"
+            if (times >= 2) {
+                tell("failed")
+                main.post { stopSelf() }
+                return
+            }
+        }
         if (!EarModel.ready(this)) {
             tell("fetching", 0.0)
             try {
@@ -110,25 +132,45 @@ class EarService : Service() {
                         if (percent % 5 == 0) notify(notification(percent))
                     }
                 }
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
+                problem = "fetch: $error"
                 tell("failed")
                 main.post { stopSelf() }
                 return
             }
             notify(notification(null))
         }
+        EarModel.mark(this, "loading")
         val engine = try {
             Engine(assets, EarModel.dir(this).path)
-        } catch (_: Throwable) {
+        } catch (error: Throwable) {
+            EarModel.mark(this, null)
+            problem = "engine: $error"
             tell("failed")
             main.post { stopSelf() }
             return
         }
+        EarModel.mark(this, null)
         try {
-            listen(engine)
-        } catch (_: Throwable) {
-            tell("failed")
-            main.post { stopSelf() }
+            // The microphone can be lost (another app, the sound system
+            // restarting): it is opened again a few times before giving up.
+            var tries = 0
+            while (running) {
+                try {
+                    listen(engine)
+                } catch (error: InterruptedException) {
+                    break
+                } catch (error: Throwable) {
+                    problem = "listen: $error"
+                    if (++tries >= 5 || !running) {
+                        tell("failed")
+                        main.post { stopSelf() }
+                        break
+                    }
+                    Thread.sleep(1000L * tries)
+                }
+            }
+        } catch (_: InterruptedException) {
         } finally {
             engine.release()
         }
@@ -148,6 +190,11 @@ class EarService : Service() {
             error("no microphone")
         }
         record.startRecording()
+        if (record.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            record.release()
+            error("microphone did not start")
+        }
+        if (problem?.startsWith("crashed") != true) problem = null
         tell("listening")
         val chunk = ShortArray(WINDOW)
         val samples = FloatArray(WINDOW)
@@ -163,18 +210,25 @@ class EarService : Service() {
                 var read = 0
                 while (read < WINDOW && running) {
                     val n = record.read(chunk, read, WINDOW - read)
-                    if (n <= 0) break
+                    // A broken microphone is opened again (above).
+                    if (n < 0) error("microphone read $n")
+                    if (n == 0) break
                     read += n
                 }
                 if (read < WINDOW) continue
                 // While 부기 talks, it hears silence instead of itself.
                 val quiet = muted || SystemClock.elapsedRealtime() < mutedUntil
+                var loudest = 0
                 for (i in 0 until WINDOW) {
-                    val sample = if (quiet) 0f else chunk[i] / 32768f
+                    val raw = chunk[i].toInt()
+                    if (raw > loudest) loudest = raw else if (-raw > loudest) loudest = -raw
+                    val sample = if (quiet) 0f else raw / 32768f
                     samples[i] = sample
                     history[((heard + i) % history.size).toInt()] = sample
                 }
                 heard += WINDOW
+                // How loud the microphone is, for the app's check.
+                level = max(loudest / 32768.0, level * 0.9)
                 engine.vad.acceptWaveform(samples)
                 while (!engine.vad.empty()) {
                     val segment = engine.vad.front()
@@ -188,7 +242,13 @@ class EarService : Service() {
                     val sound = FloatArray((to - from).toInt()) {
                         history[((from + it) % history.size).toInt()]
                     }
+                    segments++
+                    EarModel.mark(this, "hearing")
                     val words = engine.hear(sound)
+                    EarModel.mark(this, null)
+                    lastHeard = words
+                    lastHeardAt = SystemClock.elapsedRealtime()
+                    if (EarModel.crashes(this) != 0) EarModel.crashes(this, 0)
                     if (words.isNotEmpty()) main.post { deliver(words) }
                 }
                 if (heard - base > RATE * 3600L * 12 && !engine.vad.isSpeechDetected()) {
@@ -427,5 +487,28 @@ class EarService : Service() {
 
         /** Set by [MainActivity] to tell the app "그만 듣기" was pressed. */
         var onStoppedByPerson: (() -> Unit)? = null
+
+        /** Whether the service is there now. */
+        @Volatile
+        var alive = false
+
+        /** Why listening stopped or did not start, for the app's check. */
+        @Volatile
+        var problem: String? = null
+
+        /** The last words made out of speech (maybe empty), and when. */
+        @Volatile
+        var lastHeard: String? = null
+
+        @Volatile
+        var lastHeardAt = 0L
+
+        /** How many times speech was noticed since the app started. */
+        @Volatile
+        var segments = 0
+
+        /** How loud the microphone was just now, 0..1. */
+        @Volatile
+        var level = 0.0
     }
 }

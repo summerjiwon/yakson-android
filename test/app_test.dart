@@ -21,6 +21,7 @@ import 'package:yakson_care/health.dart';
 import 'package:yakson_care/main.dart';
 import 'package:yakson_care/medicine_group.dart';
 import 'package:yakson_care/outing.dart';
+import 'package:yakson_care/phone_setup.dart';
 import 'package:yakson_care/preferences.dart';
 import 'package:yakson_care/ranking.dart';
 import 'package:yakson_care/reminders.dart';
@@ -157,6 +158,8 @@ void main() {
   setUp(heard.clear);
   var ears = FakeEarKeeper();
   setUp(() => ears = FakeEarKeeper());
+  var setup = FakePhoneSetup();
+  setUp(() => setup = FakePhoneSetup());
   var listened = 0;
   setUp(() => listened = 0);
   final requests = <http.Request>[];
@@ -212,6 +215,7 @@ void main() {
         speak: (text) async => spoken.add(text),
         reminders: reminders,
         earKeeper: ears,
+        phoneSetup: setup,
         listen: (onWords) async {
           listened++;
           if (heard.isEmpty) return null;
@@ -1326,6 +1330,111 @@ void main() {
     expect(ears.launched, isNull);
   });
 
+  testWidgets('a new phone is set up with one button, once', (tester) async {
+    setup.now = const SetupState(
+      mic: false,
+      notifications: false,
+      exactAlarms: false,
+      fullScreen: false,
+      battery: false,
+    );
+    final prefs = YaksonPreferences();
+    await open(tester);
+    expect(find.text('부기 준비하기'), findsOneWidget);
+    await tap(tester, '준비 시작');
+    // Each settings page is opened a moment after its words show.
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(seconds: 4));
+    }
+    await tester.pumpAndSettle();
+    expect(setup.asked, ['basics', 'battery', 'exactAlarms', 'fullScreen']);
+    expect(find.textContaining('준비가 끝났어요!'), findsOneWidget);
+    await tap(tester, '확인');
+    expect(find.text('부기 준비하기'), findsNothing);
+    expect((await prefs.read()).settings.prepared, isTrue);
+
+    // Not offered by itself again, but there in the settings.
+    await open(tester);
+    expect(find.text('부기 준비하기'), findsNothing);
+    setup.now = const SetupState(battery: false);
+    await tap(tester, '내 약통');
+    await tap(tester, '설정');
+    await reveal(tester, find.text('부기 준비하기 (권한 확인)'));
+    await tap(tester, '부기 준비하기 (권한 확인)');
+    expect(find.text('부기 준비하기'), findsOneWidget);
+    await tap(tester, '준비 시작');
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(setup.asked.last, 'battery');
+    await tap(tester, '확인');
+  });
+
+  testWidgets('a phone that allows everything skips the setup', (tester) async {
+    setup.now = const SetupState();
+    final prefs = YaksonPreferences();
+    await open(tester);
+    expect(find.text('부기 준비하기'), findsNothing);
+    expect((await prefs.read()).settings.prepared, isTrue);
+  });
+
+  testWidgets('ten quick taps on the clock open the settings', (tester) async {
+    await open(tester, clock: () => DateTime(2026, 12, 2, 18, 5));
+    final clock = find.text('오후 6:05');
+    for (var i = 0; i < 9; i++) {
+      await tester.tap(clock);
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+    expect(find.text('설정'), findsNothing);
+    await tester.tap(clock);
+    await tester.pumpAndSettle();
+    expect(find.text('설정'), findsOneWidget);
+  });
+
+  testWidgets('the ear check shows what was heard and why it stopped', (
+    tester,
+  ) async {
+    ears = FakeEarKeeper(hears: true)
+      ..checked = const EarCheck(
+        phone: 'samsung SM-S921N',
+        android: 34,
+        supported: true,
+        mic: true,
+        notifications: false,
+        model: true,
+        modelBytes: 10,
+        modelTotal: 10,
+        running: true,
+        state: 'listening',
+        heard: '부기야 약 먹었어',
+        heardAgo: 3,
+        segments: 2,
+        level: .2,
+      );
+    await open(tester);
+    await tap(tester, '내 약통');
+    await tap(tester, '설정');
+    await reveal(tester, find.text('부기 귀 점검'));
+    await tap(tester, '부기 귀 점검');
+    expect(find.text('듣고 있어요'), findsOneWidget);
+    expect(find.textContaining('"부기야 약 먹었어" (3초 전)'), findsOneWidget);
+    expect(find.textContaining('알림 줄에 "부기가 듣고 있어요"가 안 보여요'), findsOneWidget);
+    await tap(tester, '알림 켜기');
+    expect(ears.settingsOpened, 1);
+    ears.checked = const EarCheck(
+      supported: true,
+      mic: true,
+      notifications: true,
+      state: 'failed',
+      problem: 'engine: boom',
+    );
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+    expect(find.textContaining('문제: engine: boom'), findsOneWidget);
+    await tap(tester, '다시 켜기');
+    expect(ears.starts, greaterThan(1));
+    await tap(tester, '닫기');
+  });
+
   testWidgets('the speech model waits for Wi-Fi unless data is chosen', (
     tester,
   ) async {
@@ -2209,6 +2318,61 @@ void main() {
 
 /// Stands in for the phone's own listening (the Android notification
 /// service with its speech model).
+class FakePhoneSetup implements PhoneSetup {
+  /// What the phone allows; null where nothing is set up (most tests).
+  SetupState? now;
+  final asked = <String>[];
+
+  @override
+  Future<SetupState?> state() async => now;
+
+  @override
+  Future<void> askBasics() async {
+    asked.add('basics');
+    now = SetupState(
+      exactAlarms: now!.exactAlarms,
+      fullScreen: now!.fullScreen,
+      battery: now!.battery,
+    );
+  }
+
+  @override
+  Future<bool> askBattery() async {
+    asked.add('battery');
+    now = SetupState(
+      mic: now!.mic,
+      notifications: now!.notifications,
+      exactAlarms: now!.exactAlarms,
+      fullScreen: now!.fullScreen,
+    );
+    return false;
+  }
+
+  @override
+  Future<bool> askExactAlarms() async {
+    asked.add('exactAlarms');
+    now = SetupState(
+      mic: now!.mic,
+      notifications: now!.notifications,
+      fullScreen: now!.fullScreen,
+      battery: now!.battery,
+    );
+    return false;
+  }
+
+  @override
+  Future<bool> askFullScreen() async {
+    asked.add('fullScreen');
+    now = SetupState(
+      mic: now!.mic,
+      notifications: now!.notifications,
+      exactAlarms: now!.exactAlarms,
+      battery: now!.battery,
+    );
+    return false;
+  }
+}
+
 class FakeEarKeeper implements EarKeeper {
   FakeEarKeeper({this.hears = false});
 
@@ -2226,8 +2390,19 @@ class FakeEarKeeper implements EarKeeper {
   /// Something said near the phone.
   void hear(String words) => heard?.call(words);
 
+  /// What the check screen shows.
+  EarCheck? checked;
+  int settingsOpened = 0;
+
   @override
-  Future<EarStart> start({bool useData = false}) async {
+  Future<EarCheck?> check() async => checked;
+
+  @override
+  Future<void> openSettings({bool notifications = false}) async =>
+      settingsOpened++;
+
+  @override
+  Future<EarStart> start({bool useData = false, bool retry = false}) async {
     starts++;
     usedData = usedData || useData;
     if (hears && answer == EarStart.started) {

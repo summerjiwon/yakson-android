@@ -137,6 +137,7 @@ class BoogiStage extends StatefulWidget {
     this.talking,
     this.weather,
     this.onWeather,
+    this.onClockTaps,
   });
 
   final double height;
@@ -186,6 +187,11 @@ class BoogiStage extends StatefulWidget {
   /// shows it. Tapping it has 부기 read the weather.
   final Weather? weather;
   final VoidCallback? onWeather;
+
+  /// The clock was tapped ten times quickly: a way into the settings for
+  /// the family or a helper, without a button the person may press by
+  /// mistake.
+  final VoidCallback? onClockTaps;
 
   @override
   State<BoogiStage> createState() => _BoogiStageState();
@@ -257,6 +263,26 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
   final _taps = <DateTime>[];
   final _fx = <_Fx>[];
   DateTime _lastTouch = DateTime.now();
+
+  /// Quick taps on the clock in a row, and when the last one was.
+  int _clockTaps = 0;
+  DateTime? _clockTapAt;
+
+  void _tapClock() {
+    final now = DateTime.now();
+    final last = _clockTapAt;
+    _clockTapAt = now;
+    _clockTaps =
+        last != null && now.difference(last) < const Duration(milliseconds: 800)
+        ? _clockTaps + 1
+        : 1;
+    if (_clockTaps >= 10) {
+      _clockTaps = 0;
+      _clockTapAt = null;
+      widget.onClockTaps?.call();
+    }
+  }
+
   DateTime _lastTalk = DateTime.now();
 
   Timer? _typing;
@@ -1025,29 +1051,33 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                       child: Semantics(
                         label: '지금 ${clockText(now)}, $date',
                         excludeSemantics: true,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                clockText(now),
-                                maxLines: 1,
-                                style: type(24, w: FontWeight.w800, c: ink),
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: widget.onClockTaps == null ? null : _tapClock,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  clockText(now),
+                                  maxLines: 1,
+                                  style: type(24, w: FontWeight.w800, c: ink),
+                                ),
                               ),
-                            ),
-                            FittedBox(
-                              fit: BoxFit.scaleDown,
-                              alignment: Alignment.centerLeft,
-                              child: Text(
-                                date,
-                                maxLines: 1,
-                                style: type(15, w: FontWeight.w700, c: soft),
+                              FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  date,
+                                  maxLines: 1,
+                                  style: type(15, w: FontWeight.w700, c: soft),
+                                ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),

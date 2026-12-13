@@ -17,6 +17,105 @@ enum EarStart {
   off,
 }
 
+/// Where "부기야" listening is on this phone, for the check screen.
+class EarCheck {
+  const EarCheck({
+    this.phone = '',
+    this.android = 0,
+    this.supported = false,
+    this.mic = false,
+    this.notifications = false,
+    this.channelOff = false,
+    this.model = false,
+    this.modelBytes = 0,
+    this.modelTotal = 0,
+    this.running = false,
+    this.state = 'off',
+    this.problem,
+    this.crashes = 0,
+    this.heard,
+    this.heardAgo,
+    this.segments = 0,
+    this.level = 0,
+    this.muted = false,
+    this.battery = false,
+  });
+
+  factory EarCheck.fromMap(Map<Object?, Object?> map) => EarCheck(
+    phone: map['phone'] as String? ?? '',
+    android: (map['android'] as num?)?.toInt() ?? 0,
+    supported: map['supported'] as bool? ?? false,
+    mic: map['mic'] as bool? ?? false,
+    notifications: map['notifications'] as bool? ?? false,
+    channelOff: map['channelOff'] as bool? ?? false,
+    model: map['model'] as bool? ?? false,
+    modelBytes: (map['modelBytes'] as num?)?.toInt() ?? 0,
+    modelTotal: (map['modelTotal'] as num?)?.toInt() ?? 0,
+    running: map['running'] as bool? ?? false,
+    state: map['state'] as String? ?? 'off',
+    problem: map['problem'] as String?,
+    crashes: (map['crashes'] as num?)?.toInt() ?? 0,
+    heard: map['heard'] as String?,
+    heardAgo: (map['heardAgo'] as num?)?.toInt(),
+    segments: (map['segments'] as num?)?.toInt() ?? 0,
+    level: (map['level'] as num?)?.toDouble() ?? 0,
+    muted: map['muted'] as bool? ?? false,
+    battery: map['battery'] as bool? ?? false,
+  );
+
+  /// Maker and model, e.g. "samsung SM-S921N".
+  final String phone;
+
+  /// The Android version number (API level).
+  final int android;
+
+  /// Whether the speech engine is built for this phone.
+  final bool supported;
+
+  /// Whether the microphone is allowed.
+  final bool mic;
+
+  /// Whether the app may show notifications.
+  final bool notifications;
+
+  /// Whether the listening notification itself was turned off.
+  final bool channelOff;
+
+  /// Whether the speech model is all on the phone.
+  final bool model;
+
+  final int modelBytes;
+  final int modelTotal;
+
+  /// Whether the listening service is there.
+  final bool running;
+
+  /// "fetching", "listening", "failed" or "off".
+  final String state;
+
+  /// Why it stopped or did not start, in the engine's words.
+  final String? problem;
+
+  /// How many times in a row the engine ended the app.
+  final int crashes;
+
+  /// The last words made out of speech, and how many seconds ago.
+  final String? heard;
+  final int? heardAgo;
+
+  /// How many times speech was noticed since the app started.
+  final int segments;
+
+  /// How loud the microphone is now, 0..1.
+  final double level;
+
+  /// Whether it is not hearing now because 부기 talks.
+  final bool muted;
+
+  /// Whether the phone lets it run without battery saving.
+  final bool battery;
+}
+
 /// Listens for "부기야" on the phone itself, like a phone assistant. On
 /// Android a Korean speech model runs on the phone with a quiet ongoing
 /// notification ("부기가 듣고 있어요"), so nothing beeps and it goes on with
@@ -34,8 +133,15 @@ abstract class EarKeeper {
   bool get hears;
 
   /// Starts listening; [useData] lets the speech model come over mobile
-  /// data.
-  Future<EarStart> start({bool useData = false});
+  /// data, and [retry] tries again after the engine failed.
+  Future<EarStart> start({bool useData = false, bool retry = false});
+
+  /// Where listening is now, or null where the phone has no such check.
+  Future<EarCheck?> check();
+
+  /// Opens the phone's settings for the app ([notifications]: its
+  /// notification settings).
+  Future<void> openSettings({bool notifications = false});
 
   /// Stops listening and takes the notification away.
   Future<void> stop();
@@ -65,7 +171,14 @@ class NoEarKeeper implements EarKeeper {
   bool get hears => false;
 
   @override
-  Future<EarStart> start({bool useData = false}) async => EarStart.off;
+  Future<EarStart> start({bool useData = false, bool retry = false}) async =>
+      EarStart.off;
+
+  @override
+  Future<EarCheck?> check() async => null;
+
+  @override
+  Future<void> openSettings({bool notifications = false}) async {}
 
   @override
   Future<void> stop() async {}
@@ -115,14 +228,37 @@ class AndroidEarKeeper implements EarKeeper {
   bool get hears => true;
 
   @override
-  Future<EarStart> start({bool useData = false}) async {
+  Future<EarStart> start({bool useData = false, bool retry = false}) async {
     try {
       final started = await _channel.invokeMethod<String>('start', {
         'useData': useData,
+        'retry': retry,
       });
       return EarStart.values.asNameMap()[started] ?? EarStart.off;
     } on Object {
       return EarStart.off;
+    }
+  }
+
+  @override
+  Future<EarCheck?> check() async {
+    try {
+      final map = await _channel.invokeMethod<Map<Object?, Object?>>('check');
+      return map == null ? null : EarCheck.fromMap(map);
+    } on Object {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> openSettings({bool notifications = false}) async {
+    try {
+      await _channel.invokeMethod<bool>(
+        'settings',
+        notifications ? 'notifications' : 'app',
+      );
+    } on Object {
+      // No settings page to open.
     }
   }
 

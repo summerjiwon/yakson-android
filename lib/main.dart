@@ -16,6 +16,7 @@ import 'boogi.dart';
 import 'boogi_ui.dart';
 import 'dose.dart';
 import 'ear_keeper.dart';
+import 'phone_setup.dart';
 import 'extras_ui.dart';
 import 'family_care.dart';
 import 'family_device.dart';
@@ -69,6 +70,7 @@ class YaksonApp extends StatelessWidget {
     this.voiceNotes,
     this.locate,
     this.earKeeper,
+    this.phoneSetup,
   });
 
   final DateTime Function() now;
@@ -105,6 +107,7 @@ class YaksonApp extends StatelessWidget {
 
   /// Keeps "부기야" listening in the background. Defaults to the phone's.
   final EarKeeper? earKeeper;
+  final PhoneSetup? phoneSetup;
 
   @override
   Widget build(BuildContext context) => _TextSizeHost(
@@ -166,6 +169,7 @@ class YaksonApp extends StatelessWidget {
         voiceNotes: voiceNotes,
         locate: locate,
         earKeeper: earKeeper,
+        phoneSetup: phoneSetup,
       ),
     ),
   );
@@ -229,6 +233,7 @@ class _Home extends StatefulWidget {
     required this.voiceNotes,
     required this.locate,
     required this.earKeeper,
+    required this.phoneSetup,
   });
 
   final DateTime Function() now;
@@ -245,6 +250,7 @@ class _Home extends StatefulWidget {
   final VoiceNoteDevice? voiceNotes;
   final Locate? locate;
   final EarKeeper? earKeeper;
+  final PhoneSetup? phoneSetup;
 
   @override
   State<_Home> createState() => _HomeState();
@@ -298,6 +304,13 @@ class _HomeState extends State<_Home> {
 
   /// Hears "부기야" on the phone itself, also in the background (Android).
   late final EarKeeper _earKeeper = widget.earKeeper ?? EarKeeper.platform();
+  late final PhoneSetup _phoneSetup =
+      widget.phoneSetup ?? PhoneSetup.platform();
+
+  /// "부기 준비하기" is going on: the phone's windows and pages it opens
+  /// bring the app back without starting anything else.
+  bool _settingUp = false;
+  Completer<void>? _back;
   bool _earKept = false;
   bool _earStarting = false;
 
@@ -399,6 +412,9 @@ class _HomeState extends State<_Home> {
       },
       onResume: () {
         _resumed = true;
+        final back = _back;
+        _back = null;
+        if (back != null && !back.isCompleted) back.complete();
         _earNext();
         _refresh();
         unawaited(_openedLab());
@@ -1126,6 +1142,7 @@ class _HomeState extends State<_Home> {
       unawaited(_checkOuting());
       switch (await _reminders.callLaunch()) {
         case CallLaunch.none:
+          await _prepare();
           await _askTextSize();
           _listenOnOpen();
         case final how:
@@ -1229,7 +1246,11 @@ class _HomeState extends State<_Home> {
   /// Starts (or, [again], restarts) the phone's own "부기야" listening while
   /// it is on, and stops it when it is turned off. [useData] lets its
   /// speech model come over mobile data.
-  Future<void> _keepEar({bool again = false, bool useData = false}) async {
+  Future<void> _keepEar({
+    bool again = false,
+    bool useData = false,
+    bool retry = false,
+  }) async {
     if (!_loaded || !mounted || !_earKeeper.hears) return;
     if (!_boogi.ear) {
       if (_earKept) {
@@ -1239,10 +1260,15 @@ class _HomeState extends State<_Home> {
       _showEar();
       return;
     }
-    if ((_earKept && !again && !useData) || _earStarting || !_resumed) return;
+    if ((_earKept && !again && !useData && !retry) ||
+        _earStarting ||
+        _settingUp ||
+        !_resumed) {
+      return;
+    }
     _earStarting = true;
     try {
-      final started = await _earKeeper.start(useData: useData);
+      final started = await _earKeeper.start(useData: useData, retry: retry);
       _earKept = started == EarStart.started;
       _earStart = started;
       _showEar();
@@ -1356,6 +1382,176 @@ class _HomeState extends State<_Home> {
             (EarStart.off, _) => '이 휴대폰에서는 "부기야"를 들을 수 없어요.',
             _ => null,
           };
+  }
+
+  /// "부기 귀 점검": where listening is, live, so the person (or whoever
+  /// helps them) can see what is wrong and send a picture of it.
+  Future<void> _checkEar() async {
+    var check = await _earKeeper.check();
+    if (!mounted) return;
+    Timer? tick;
+    _dialogOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, refresh) {
+            tick ??= Timer.periodic(const Duration(milliseconds: 400), (
+              _,
+            ) async {
+              final next = await _earKeeper.check();
+              if (context.mounted) refresh(() => check = next);
+            });
+            return AlertDialog(
+              scrollable: true,
+              title: const Text('부기 귀 점검'),
+              content: _earCheckView(check),
+              actions: [
+                YaksonButton(
+                  '다시 켜기',
+                  minHeight: 56,
+                  size: 18,
+                  onPressed: () async {
+                    if (!_boogi.ear) {
+                      await _saveBoogi(_boogi.copyWith(ear: true));
+                    }
+                    await _keepEar(again: true, useData: true, retry: true);
+                  },
+                ),
+                _dialogCancel(context, label: '닫기'),
+              ],
+            );
+          },
+        ),
+      );
+    } finally {
+      tick?.cancel();
+      _dialogOpen = false;
+    }
+  }
+
+  Widget _earCheckView(EarCheck? check) {
+    if (check == null) {
+      return Text('이 휴대폰에서는 점검할 수 없어요.', style: type(18));
+    }
+    Widget row(bool good, String title, String detail, [Widget? action]) =>
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                good ? Icons.check_circle : Icons.error,
+                color: good ? YaksonColor.brandStrong : YaksonColor.warning,
+                size: 28,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(title, style: type(18, w: FontWeight.w800)),
+                    Text(detail, style: type(16, c: YaksonColor.secondary)),
+                    ?action,
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+    Widget open(String label, {bool notifications = false}) => Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton(
+        style: TextButton.styleFrom(minimumSize: const Size(56, 48)),
+        onPressed: () =>
+            unawaited(_earKeeper.openSettings(notifications: notifications)),
+        child: Text(label, style: type(17, c: YaksonColor.brandStrong)),
+      ),
+    );
+    final percent = check.modelTotal == 0
+        ? 0
+        : (check.modelBytes * 100 / check.modelTotal).floor();
+    final listening = check.running && check.state == 'listening';
+    final heard = check.heard;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(
+          '"부기야" 하고 불러 보세요. 부기가 알아들은 말이 아래에 나와요. '
+          '안 되면 이 화면을 캡처해서 보내 주세요.',
+          style: type(17),
+        ),
+        const SizedBox(height: 16),
+        if (!check.supported) row(false, '이 휴대폰', '부기 귀가 돌아가지 않는 휴대폰이에요.'),
+        row(
+          check.mic,
+          '마이크',
+          check.mic ? '허용됨' : '허용 안 됨. 권한에서 마이크를 허용해 주세요.',
+          check.mic ? null : open('권한 설정 열기'),
+        ),
+        row(
+          check.notifications && !check.channelOff,
+          '알림',
+          check.notifications && !check.channelOff
+              ? '켜짐'
+              : '꺼짐. 그래서 알림 줄에 "부기가 듣고 있어요"가 안 보여요.',
+          check.notifications && !check.channelOff
+              ? null
+              : open('알림 켜기', notifications: true),
+        ),
+        row(
+          check.model,
+          '부기 귀 (음성 모델)',
+          check.model
+              ? '받았어요'
+              : check.state == 'fetching'
+              ? '받는 중 $percent%'
+              : '아직 다 못 받았어요 ($percent%)',
+        ),
+        row(listening, '듣기', switch ((check.running, check.state)) {
+          (true, 'listening') when check.muted => '부기가 말하는 동안 잠깐 쉬어요',
+          (true, 'listening') => '듣고 있어요',
+          (true, 'fetching') => '부기 귀를 받는 중이에요',
+          (true, _) => '켜는 중이에요',
+          (false, 'failed') => '멈췄어요',
+          _ => '꺼져 있어요',
+        }),
+        Padding(
+          padding: const EdgeInsets.only(left: 38, bottom: 4),
+          child: Text('마이크 소리', style: type(16, w: FontWeight.w700)),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(left: 38, bottom: 12),
+          child: LinearProgressIndicator(
+            value: (check.level * 3).clamp(0.0, 1.0),
+            minHeight: 12,
+            color: YaksonColor.brandStrong,
+            backgroundColor: YaksonColor.neutral,
+          ),
+        ),
+        row(
+          heard != null && heard.isNotEmpty,
+          '알아들은 말',
+          heard == null
+              ? '아직 없어요'
+              : heard.isEmpty
+              ? '말소리는 들었는데 글자로 못 바꿨어요 (${check.heardAgo ?? 0}초 전)'
+              : '"$heard" (${check.heardAgo ?? 0}초 전)',
+        ),
+        if (check.problem case final problem?)
+          Text(
+            '문제: $problem${check.crashes > 0 ? ' · 꺼짐 ${check.crashes}번' : ''}',
+            style: type(14, c: YaksonColor.warningText),
+          ),
+        const SizedBox(height: 8),
+        Text(
+          '$appVersion · ${check.phone} · 안드로이드 API ${check.android} · '
+          '말소리 ${check.segments}번'
+          '${check.battery ? '' : ' · 배터리 절약 대상'}',
+          style: type(14, c: YaksonColor.secondary),
+        ),
+      ],
+    );
   }
 
   /// Words heard by the phone's own listening: "부기야" and what follows.
@@ -1594,6 +1790,184 @@ class _HomeState extends State<_Home> {
     );
   }
 
+  /// "부기 준비하기": right after the app is put on a phone (from the NFC
+  /// tag), one button asks for everything 부기 needs, one after another.
+  /// A phone never lets an app allow itself, so the person taps "허용" on
+  /// each window, and two are switches on a settings page. Offered once by
+  /// itself; [again] from the settings.
+  Future<void> _prepare({bool again = false}) async {
+    if (!mounted || _dialogOpen || (_settings.prepared && !again)) return;
+    var state = await _phoneSetup.state();
+    if (state == null || !mounted) return;
+    if (state.done && !again) {
+      await _saveSettings(_settings.copyWith(prepared: true));
+      return;
+    }
+    var busy = false;
+    var finished = false;
+    String? step;
+
+    /// Opens a window or page of the phone and waits until the app is back.
+    Future<void> away(Future<bool> Function() open) async {
+      final back = _back = Completer<void>();
+      if (!await open()) {
+        _back = null;
+        return;
+      }
+      await back.future.timeout(const Duration(minutes: 3), onTimeout: () {});
+      // The phone writes the change a moment after.
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+    }
+
+    _dialogOpen = true;
+    _settingUp = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => StatefulBuilder(
+          builder: (context, refresh) {
+            Future<void> check() async {
+              final now = await _phoneSetup.state();
+              if (now != null && context.mounted) refresh(() => state = now);
+            }
+
+            Future<void> say(String text, [int wait = 0]) async {
+              if (context.mounted) refresh(() => step = text);
+              if (wait > 0) await Future<void>.delayed(Duration(seconds: wait));
+            }
+
+            Future<void> run() async {
+              refresh(() => busy = true);
+              if (!state!.mic || !state!.notifications) {
+                await say('휴대폰이 묻는 창마다 "허용"을 눌러 주세요.');
+                await _phoneSetup.askBasics();
+                await check();
+              }
+              if (!state!.battery) {
+                await say('"배터리 사용량 최적화를 중지할까요?" 하고 물으면 "허용"을 눌러 주세요.', 2);
+                await away(_phoneSetup.askBattery);
+                await check();
+              }
+              if (!state!.exactAlarms) {
+                await say(
+                  '"알람 및 리마인더" 화면이 열려요. 스위치를 켜고 '
+                  '뒤로 가기를 눌러 주세요.',
+                  3,
+                );
+                await away(_phoneSetup.askExactAlarms);
+                await check();
+              }
+              if (!state!.fullScreen) {
+                await say(
+                  '"전체 화면 알림" 화면이 열려요. 스위치를 켜고 '
+                  '뒤로 가기를 눌러 주세요.',
+                  3,
+                );
+                await away(_phoneSetup.askFullScreen);
+                await check();
+              }
+              if (!context.mounted) return;
+              refresh(() {
+                busy = false;
+                finished = true;
+                step = state!.done
+                    ? '준비가 끝났어요! 약 시간에 부기가 전화하고, "부기야" 하고 부르면 대답해요.'
+                    : '아직 안 된 것이 있어요. 설정 > "부기 준비하기"에서 다시 할 수 있어요.';
+              });
+            }
+
+            Widget row(bool good, String title, String detail) => Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    good ? Icons.check_circle : Icons.radio_button_unchecked,
+                    color: good
+                        ? YaksonColor.brandStrong
+                        : YaksonColor.tertiary,
+                    size: 28,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(title, style: type(18, w: FontWeight.w800)),
+                        Text(detail, style: type(16, c: YaksonColor.secondary)),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+            final now = state!;
+            return AlertDialog(
+              scrollable: true,
+              title: const Text('부기 준비하기'),
+              content: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '부기가 약 시간에 전화하고 "부기야" 부르는 소리를 들으려면 '
+                    '휴대폰의 허락이 필요해요. "준비 시작"을 누르고, 나오는 '
+                    '창마다 "허용"을 눌러 주세요.',
+                    style: type(17),
+                  ),
+                  const SizedBox(height: 14),
+                  row(now.mic, '마이크', '"부기야" 부르는 소리 듣기'),
+                  row(now.notifications, '알림', '약 시간 전화와 알림'),
+                  row(now.exactAlarms, '알람 및 리마인더', '약 시간에 딱 맞춰 전화하기'),
+                  row(now.fullScreen, '전체 화면 알림', '화면이 꺼져 있어도 전화 화면 띄우기'),
+                  row(now.battery, '배터리', '배터리 절약 때문에 멈추지 않기'),
+                  if (step case final step?) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      step,
+                      style: type(
+                        18,
+                        w: FontWeight.w800,
+                        c: YaksonColor.brandStrong,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              actions: [
+                if (finished || (now.done && !busy))
+                  YaksonButton(
+                    '확인',
+                    minHeight: 56,
+                    size: 18,
+                    onPressed: () => Navigator.pop(context),
+                  )
+                else ...[
+                  if (!busy) _dialogCancel(context, label: '나중에'),
+                  YaksonButton(
+                    busy ? '준비하는 중' : '준비 시작',
+                    minHeight: 56,
+                    size: 18,
+                    onPressed: busy ? null : () => unawaited(run()),
+                  ),
+                ],
+              ],
+            );
+          },
+        ),
+      );
+    } finally {
+      _dialogOpen = false;
+      _settingUp = false;
+      _back = null;
+    }
+    if (!mounted) return;
+    await _saveSettings(_settings.copyWith(prepared: true));
+    _planned = null;
+    unawaited(_syncReminders());
+    unawaited(_keepEar(again: true));
+  }
+
   /// When the phone shows words larger than usual and no size was picked
   /// yet, 부기 asks once which size reads best.
   Future<void> _askTextSize() async {
@@ -1688,6 +2062,7 @@ class _HomeState extends State<_Home> {
         weather: _weather,
         onWeather: () =>
             _say(BoogiLine(BoogiArt.teacher.asset, _weather?.report ?? '')),
+        onClockTaps: () => unawaited(_openSettings()),
       ),
     );
   }
@@ -4312,6 +4687,18 @@ class _HomeState extends State<_Home> {
                     )
                   : const SizedBox.shrink(),
             ),
+            if (_earKeeper.hears)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8, right: 12),
+                child: YaksonButton(
+                  '부기 귀 점검',
+                  minHeight: 56,
+                  size: 18,
+                  background: YaksonColor.neutral,
+                  foreground: YaksonColor.primary,
+                  onPressed: () => unawaited(_checkEar()),
+                ),
+              ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               minTileHeight: 64,
@@ -4363,12 +4750,15 @@ class _HomeState extends State<_Home> {
             Padding(
               padding: const EdgeInsets.only(right: 12, bottom: 8),
               child: YaksonButton(
-                '알림 권한 확인',
+                '부기 준비하기 (권한 확인)',
                 minHeight: 56,
                 size: 18,
                 background: YaksonColor.neutral,
                 foreground: YaksonColor.primary,
                 onPressed: () async {
+                  if (await _phoneSetup.state() != null) {
+                    return _prepare(again: true);
+                  }
                   await _reminders.requestPermission();
                   if (_reminders case final DeviceReminders device) {
                     await device.requestExactAlarms();

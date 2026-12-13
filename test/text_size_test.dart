@@ -22,6 +22,7 @@ import 'package:yakson_care/boogi.dart';
 import 'package:yakson_care/dose.dart';
 import 'package:yakson_care/family_care.dart';
 import 'package:yakson_care/main.dart';
+import 'package:yakson_care/phone_setup.dart';
 import 'package:yakson_care/preferences.dart';
 import 'package:yakson_care/reminders.dart';
 import 'package:yakson_care/report.dart';
@@ -124,6 +125,7 @@ Future<void> open(
       share: (_, _) async {},
       rankingClient: quiet(),
       weatherClient: quiet(),
+      phoneSetup: NoPhoneSetup(),
     ),
   );
   await tester.pumpAndSettle();
