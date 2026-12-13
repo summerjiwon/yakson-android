@@ -28,6 +28,7 @@ import 'interactions.dart';
 import 'lab.dart';
 import 'lab_ui.dart';
 import 'medicine_group.dart';
+import 'member.dart';
 import 'outing.dart';
 import 'outing_device.dart';
 import 'preferences.dart';
@@ -442,6 +443,7 @@ class _HomeState extends State<_Home> {
     unawaited(_syncReminders());
     unawaited(_syncCare());
     unawaited(_syncLab());
+    unawaited(_syncMember());
     // The rest is for someone looking at the app. In the background (where
     // the app only stays awake to hear "부기야") the phone's own alarm
     // rings 부기's call, and attendance waits for the app to be opened.
@@ -758,6 +760,196 @@ class _HomeState extends State<_Home> {
   DateTime? _outingAt;
   bool _outingBusy = false;
   late final _labServer = LabServer(client: widget.rankingClient);
+  late final _memberServer = MemberServer(client: widget.rankingClient);
+  String? _memberSent;
+  DateTime? _memberSentAt;
+  DateTime? _memberTried;
+  bool _memberBusy = false;
+
+  /// Sends her name, the one matched family member and her coins to the
+  /// operator's admin site, when she agreed: when they change (at most
+  /// once a minute) and at least every six hours. Quiet unless [report].
+  Future<bool> _syncMember({bool report = false}) async {
+    final settings = _settings;
+    if (!_loaded || !settings.shareMember || _memberBusy) return false;
+    if (_name.trim().isEmpty ||
+        settings.participant.isEmpty ||
+        settings.rankSecret.isEmpty) {
+      return false;
+    }
+    final now = widget.now();
+    final payload = memberPayload(
+      participant: settings.participant,
+      secret: settings.rankSecret,
+      name: _name,
+      family: _guardian,
+      boogi: _boogi,
+      book: _book,
+      now: now,
+      version: appVersion,
+      os: _os,
+    );
+    final key = jsonEncode(payload);
+    final sentAt = _memberSentAt;
+    final stale =
+        sentAt == null || now.difference(sentAt) > const Duration(hours: 6);
+    if (!report) {
+      if (key == _memberSent && !stale) return true;
+      final tried = _memberTried;
+      if (tried != null && now.difference(tried) < const Duration(minutes: 1)) {
+        return false;
+      }
+    }
+    _memberBusy = true;
+    _memberTried = now;
+    try {
+      await _memberServer.sync(payload);
+      _memberSent = key;
+      _memberSentAt = now;
+      if (report) _notice('운영 기관에 보냈어요.');
+      return true;
+    } on MemberException catch (error) {
+      if (report) _notice('${error.message} 인터넷이 되면 자동으로 다시 보내요.');
+      return false;
+    } finally {
+      _memberBusy = false;
+    }
+  }
+
+  /// The first time: her name, so 부기 can call her by it, and whether the
+  /// operator may see it with her coins and the one matched family member.
+  /// [again] opens it from the settings.
+  Future<void> _askName({bool again = false}) async {
+    if (!mounted || _dialogOpen || (_settings.nameAsked && !again)) return;
+    var draft = _name;
+    String? error;
+    _dialogOpen = true;
+    final bool? agreed;
+    try {
+      agreed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => StatefulBuilder(
+          builder: (context, setLocal) => AlertDialog(
+            scrollable: true,
+            title: Text(again ? '운영 기관에 보내기' : '성함을 알려 주세요'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                TextFormField(
+                  initialValue: draft,
+                  maxLength: 20,
+                  style: type(22),
+                  onChanged: (value) {
+                    draft = value;
+                    if (error != null) setLocal(() => error = null);
+                  },
+                  decoration: InputDecoration(
+                    labelText: '성함',
+                    hintText: '김순자',
+                    errorText: error,
+                  ),
+                ),
+                Text(
+                  again ? '부기가 이 이름으로 불러 드려요.' : '처음 오셨네요! 부기가 이 이름으로 불러 드려요.',
+                  style: type(18, c: YaksonColor.secondary),
+                ),
+                const SizedBox(height: 12),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: YaksonColor.brandSubtle,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Text(
+                      '운영 기관(부기 관리자)이 누가 함께하시는지와 코인 순위를 볼 수 '
+                      '있게, 이름·코인·연결한 가족 한 명(호칭·이름·전화번호)·최근 7일 '
+                      '복약률을 보내도 될까요? 약 이름, 건강 기록, 사진, 목소리, 위치는 '
+                      '보내지 않아요. 설정에서 언제든 그만 보낼 수 있어요.',
+                      style: type(17, c: YaksonColor.body, height: 1.4),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              YaksonButton(
+                '동의하고 시작',
+                minHeight: 60,
+                size: 19,
+                onPressed: () {
+                  if (draft.trim().isEmpty) {
+                    setLocal(() => error = '성함을 적어 주세요.');
+                    return;
+                  }
+                  Navigator.pop(context, true);
+                },
+              ),
+              const SizedBox(height: 8),
+              YaksonButton(
+                '보내지 않고 시작',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.neutral,
+                foreground: YaksonColor.primary,
+                onPressed: () => Navigator.pop(context, false),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      _dialogOpen = false;
+    }
+    if (!mounted) return;
+    final name = draft.trim();
+    if (name.isNotEmpty && name != _name) {
+      await _write(() => _prefs.writeName(name), () => _name = name);
+    }
+    var settings = _settings.copyWith(
+      nameAsked: true,
+      shareMember: agreed == true,
+    );
+    if (agreed == true) {
+      settings = settings.withParticipant(Random.secure());
+      if (settings.rankSecret.isEmpty) {
+        settings = settings.copyWith(rankSecret: newRankSecret());
+      }
+    }
+    await _saveSettings(settings);
+    if (agreed == true) unawaited(_syncMember(report: again));
+  }
+
+  /// Turns sending to the operator on (asks first) or off (deletes the
+  /// row on the server).
+  Future<void> _toggleShare() async {
+    if (!_settings.shareMember) return _askName(again: true);
+    final settings = _settings;
+    if (settings.participant.isNotEmpty && settings.rankSecret.isNotEmpty) {
+      try {
+        await _memberServer.leave(
+          participant: settings.participant,
+          secret: settings.rankSecret,
+        );
+      } on MemberException catch (error) {
+        _notice('${error.message} 잠시 뒤에 다시 해 주세요.');
+        return;
+      }
+    }
+    _memberSent = null;
+    _memberSentAt = null;
+    await _saveSettings(_settings.copyWith(shareMember: false));
+    _notice('운영 기관에 보낸 이름과 기록을 지웠어요.');
+  }
+
+  /// The family's screen, from five quick taps on the coins.
+  void _openFamily() {
+    if (!mounted || _dialogOpen) return;
+    setState(() => _family = true);
+  }
+
   String? _labSent;
   DateTime? _labTried;
   bool _labBusy = false;
@@ -1137,11 +1329,13 @@ class _HomeState extends State<_Home> {
       unawaited(_pushRank());
       unawaited(_readWeather());
       unawaited(_openedLab());
+      unawaited(_syncMember());
       unawaited(_classifyUnknown());
       unawaited(_attendToday());
       unawaited(_checkOuting());
       switch (await _reminders.callLaunch()) {
         case CallLaunch.none:
+          await _askName();
           await _prepare();
           await _askTextSize();
           _listenOnOpen();
@@ -2063,6 +2257,7 @@ class _HomeState extends State<_Home> {
         onWeather: () =>
             _say(BoogiLine(BoogiArt.teacher.asset, _weather?.report ?? '')),
         onClockTaps: () => unawaited(_openSettings()),
+        onCoinTaps: _openFamily,
       ),
     );
   }
@@ -2205,12 +2400,22 @@ class _HomeState extends State<_Home> {
     MaterialPageRoute(
       builder: (_) => GuardianForm(
         guardian: _guardian,
-        onSave: (guardian) => _write(
-          () => _prefs.writeGuardian(guardian),
-          () => _guardian = guardian,
-        ),
-        onDelete: () =>
-            _write(() => _prefs.writeGuardian(null), () => _guardian = null),
+        onSave: (guardian) async {
+          final saved = await _write(
+            () => _prefs.writeGuardian(guardian),
+            () => _guardian = guardian,
+          );
+          unawaited(_syncMember());
+          return saved;
+        },
+        onDelete: () async {
+          final saved = await _write(
+            () => _prefs.writeGuardian(null),
+            () => _guardian = null,
+          );
+          unawaited(_syncMember());
+          return saved;
+        },
       ),
     ),
   );
@@ -2245,6 +2450,7 @@ class _HomeState extends State<_Home> {
     );
     if (name != null && mounted) {
       await _write(() => _prefs.writeName(name), () => _name = name);
+      unawaited(_syncMember());
     }
   }
 
@@ -4380,6 +4586,10 @@ class _HomeState extends State<_Home> {
                 await _editName();
                 if (context.mounted) refresh(() {});
               },
+              onShare: () async {
+                await _toggleShare();
+                if (context.mounted) refresh(() {});
+              },
               onVoice: (on) async {
                 await _saveBoogi(_boogi.copyWith(voice: on));
                 if (context.mounted) refresh(() {});
@@ -4471,6 +4681,7 @@ class _HomeState extends State<_Home> {
     required ValueChanged<TextSize> onTextSize,
     required VoidCallback onGuardian,
     required VoidCallback onName,
+    required VoidCallback onShare,
     required ValueChanged<bool> onVoice,
     required ValueChanged<bool> onCall,
     required ValueChanged<bool> onOuting,
@@ -4523,17 +4734,17 @@ class _HomeState extends State<_Home> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('대표 보호자', style: type(22, w: FontWeight.w800)),
+            Text('연결한 가족 (1:1)', style: type(22, w: FontWeight.w800)),
             const SizedBox(height: 6),
-            Text(
-              _guardian == null
-                  ? '등록된 번호가 없어요.'
-                  : '${_guardian!.label} · 번호 등록됨',
-              style: type(18, c: YaksonColor.secondary),
-            ),
+            Text(switch (_guardian) {
+              null => '아직 연결한 가족이 없어요.',
+              final family when family.name.isNotEmpty =>
+                '${family.label} ${family.name} · 번호 등록됨',
+              final family => '${family.label} · 번호 등록됨',
+            }, style: type(18, c: YaksonColor.secondary)),
             const SizedBox(height: 12),
             YaksonButton(
-              '보호자 전화번호',
+              _guardian == null ? '가족 연결하기' : '연결한 가족 바꾸기',
               minHeight: 56,
               size: 18,
               background: YaksonColor.brandSubtle,
@@ -4560,6 +4771,22 @@ class _HomeState extends State<_Home> {
               background: YaksonColor.neutral,
               foreground: YaksonColor.primary,
               onPressed: onName,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              _settings.shareMember
+                  ? '운영 기관에 이름·코인·연결한 가족을 보내고 있어요.'
+                  : '운영 기관에 보내지 않아요(이 휴대폰에만 있어요).',
+              style: type(17, c: YaksonColor.secondary, height: 1.4),
+            ),
+            const SizedBox(height: 8),
+            YaksonButton(
+              _settings.shareMember ? '운영 기관에 그만 보내기' : '운영 기관에 보내기',
+              minHeight: 56,
+              size: 18,
+              background: YaksonColor.neutral,
+              foreground: YaksonColor.primary,
+              onPressed: onShare,
             ),
           ],
         ),
@@ -5273,6 +5500,8 @@ class _HomeState extends State<_Home> {
                       onCare: _openCare,
                       onNotes: _openNotes,
                       proofs: _proofPhotos,
+                      family: _guardian,
+                      onFamily: _editGuardian,
                     )
                   : switch (_tab) {
                       0 => _home(now, upcoming, homeLine),

@@ -35,6 +35,8 @@ class AppSettings {
     this.textSize = '',
     this.askedKinds = const [],
     this.prepared = false,
+    this.nameAsked = false,
+    this.shareMember = false,
   });
 
   /// The family's own Google AI Studio (Gemini) API key, kept only on this
@@ -90,6 +92,13 @@ class AppSettings {
   /// phone; later it is in the settings.
   final bool prepared;
 
+  /// Whether the first-launch "성함" screen was shown (asked once).
+  final bool nameAsked;
+
+  /// Whether the person agreed to send their name, coins and the one
+  /// matched family member to the operator's admin site.
+  final bool shareMember;
+
   /// 부기 tells today's weather in [district], read from Open-Meteo.
   final bool weather;
 
@@ -140,6 +149,8 @@ class AppSettings {
     String? textSize,
     List<String>? askedKinds,
     bool? prepared,
+    bool? nameAsked,
+    bool? shareMember,
   }) => AppSettings(
     aiKey: aiKey ?? this.aiKey,
     aiModel: aiModel ?? this.aiModel,
@@ -161,6 +172,8 @@ class AppSettings {
     textSize: textSize ?? this.textSize,
     askedKinds: askedKinds ?? this.askedKinds,
     prepared: prepared ?? this.prepared,
+    nameAsked: nameAsked ?? this.nameAsked,
+    shareMember: shareMember ?? this.shareMember,
   );
 
   /// Gives the phone a participant code the first time it is needed.
@@ -207,6 +220,8 @@ class AppSettings {
           if (name is String) name,
       ],
       prepared: json['prepared'] as bool? ?? false,
+      nameAsked: json['nameAsked'] as bool? ?? false,
+      shareMember: json['shareMember'] as bool? ?? false,
     );
   }
 
@@ -231,6 +246,8 @@ class AppSettings {
     'textSize': textSize,
     'askedKinds': askedKinds,
     'prepared': prepared,
+    'nameAsked': nameAsked,
+    'shareMember': shareMember,
   };
 }
 

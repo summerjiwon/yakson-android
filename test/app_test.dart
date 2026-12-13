@@ -145,9 +145,12 @@ void main() {
           ))
         .load();
   });
-  setUp(() {
+  setUp(() async {
     SharedPreferencesAsyncPlatform.instance =
         InMemorySharedPreferencesAsync.empty();
+    // The first-launch name screen has its own test; elsewhere it was
+    // already answered.
+    await YaksonPreferences().writeSettings(const AppSettings(nameAsked: true));
   });
 
   final spoken = <String>[];
@@ -286,6 +289,8 @@ void main() {
   /// The coins on 부기's stage open today's quests and the ranking.
   Future<void> coinPage(WidgetTester tester) async {
     await tester.tap(find.bySemanticsLabel(RegExp(r'^코인 \d+개. 오늘의 퀘스트')));
+    // One tap waits a moment: five quick ones open the family screen.
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
   }
 
@@ -346,21 +351,21 @@ void main() {
     await tap(tester, '보호자 번호 등록');
     final number = find.byType(TextFormField).last;
     await tester.enterText(number, '119');
-    await tap(tester, '번호 저장');
+    await tap(tester, '가족 연결 저장');
     expect(find.text('전화번호를 확인해 주세요.'), findsOneWidget);
 
     await tester.enterText(number, '010-0000-0000');
-    await tap(tester, '번호 저장');
+    await tap(tester, '가족 연결 저장');
     await tap(tester, '딸에게 전화');
     expect(calls, ['01000000000']);
 
     await tap(tester, '뒤로');
     await tap(tester, '내 약통');
     await tap(tester, '설정');
-    await tap(tester, '보호자 전화번호');
+    await tap(tester, '연결한 가족 바꾸기');
     await tester.enterText(find.byType(TextFormField).first, '아들');
     await tester.enterText(find.byType(TextFormField).last, '010-0000-0001');
-    await tap(tester, '번호 저장');
+    await tap(tester, '가족 연결 저장');
     await tester.pumpWidget(const SizedBox.shrink());
     await open(
       tester,
@@ -376,8 +381,8 @@ void main() {
     await tap(tester, '뒤로');
     await tap(tester, '내 약통');
     await tap(tester, '설정');
-    await tap(tester, '보호자 전화번호');
-    await tap(tester, '번호 지우기');
+    await tap(tester, '연결한 가족 바꾸기');
+    await tap(tester, '연결 끊기');
     await tap(tester, '뒤로');
     await tap(tester, '홈');
     await tap(tester, '오늘 약');
@@ -698,6 +703,7 @@ void main() {
 
     // The coins open today's quests and where the person stands.
     await tester.tap(coins(paid));
+    await tester.pump(const Duration(milliseconds: 500));
     await tester.pumpAndSettle();
     expect(find.text('코인 $paid개'), findsOneWidget);
     expect(find.text('오늘의 퀘스트'), findsOneWidget);
@@ -839,7 +845,9 @@ void main() {
   ) async {
     final prefs = YaksonPreferences();
     await prefs.writeBoogi(const BoogiState().rewardDose('a/2026-12-02', now));
-    await prefs.writeSettings(const AppSettings(nickname: '해운대 부기'));
+    await prefs.writeSettings(
+      const AppSettings(nameAsked: true, nickname: '해운대 부기'),
+    );
     await open(tester);
     await tap(tester, '부기');
     await tap(tester, '순위 보기');
@@ -1390,6 +1398,138 @@ void main() {
     expect(find.text('설정'), findsOneWidget);
   });
 
+  testWidgets('the first start asks the name and whether to send it', (
+    tester,
+  ) async {
+    await YaksonPreferences().writeSettings(const AppSettings());
+    await open(tester);
+    expect(find.text('성함을 알려 주세요'), findsOneWidget);
+    await tester.tap(find.text('동의하고 시작'));
+    await tester.pumpAndSettle();
+    expect(find.text('성함을 적어 주세요.'), findsOneWidget);
+    await tester.enterText(find.byType(TextFormField), '김순자');
+    await tester.tap(find.text('동의하고 시작'));
+    await tester.pumpAndSettle();
+    expect(find.text('성함을 알려 주세요'), findsNothing);
+    final saved = await YaksonPreferences().read();
+    expect(saved.name, '김순자');
+    expect(saved.settings.nameAsked, isTrue);
+    expect(saved.settings.shareMember, isTrue);
+    expect(saved.settings.participant, startsWith('BG-'));
+    final sync = ranked.lastWhere(
+      (request) => request.url.path.endsWith('boogi_member_sync'),
+    );
+    final body = jsonDecode(sync.body) as Map<String, dynamic>;
+    expect(body['p_participant'], saved.settings.participant);
+    final member = body['p_member'] as Map<String, dynamic>;
+    expect(member['name'], '김순자');
+    expect(member['familyPhone'], isNull);
+    expect(member.keys, isNot(contains('medicines')));
+
+    // Asked once only.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await open(tester);
+    expect(find.text('성함을 알려 주세요'), findsNothing);
+
+    // Stopping deletes the row on the server.
+    await tap(tester, '내 약통');
+    await tap(tester, '설정');
+    expect(find.text('운영 기관에 이름·코인·연결한 가족을 보내고 있어요.'), findsOneWidget);
+    await tap(tester, '운영 기관에 그만 보내기');
+    expect(
+      ranked.where(
+        (request) => request.url.path.endsWith('boogi_member_leave'),
+      ),
+      hasLength(1),
+    );
+    expect((await YaksonPreferences().read()).settings.shareMember, isFalse);
+    expect(find.text('운영 기관에 보내지 않아요(이 휴대폰에만 있어요).'), findsOneWidget);
+  });
+
+  testWidgets('a name kept on the phone is never sent', (tester) async {
+    await YaksonPreferences().writeSettings(const AppSettings());
+    await open(tester);
+    await tester.enterText(find.byType(TextFormField), '박말순');
+    await tester.tap(find.text('보내지 않고 시작'));
+    await tester.pumpAndSettle();
+    final saved = await YaksonPreferences().read();
+    expect(saved.name, '박말순');
+    expect(saved.settings.shareMember, isFalse);
+    expect(
+      ranked.where((request) => request.url.path.contains('boogi_member')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('five quick coin taps open the family screen to match one '
+      'family member', (tester) async {
+    await YaksonPreferences().writeSettings(
+      const AppSettings(
+        nameAsked: true,
+        shareMember: true,
+        participant: 'BG-TEST01',
+        rankSecret: 'abcdefghijklmnopqrstuvwxyz012345',
+      ),
+    );
+    await YaksonPreferences().writeName('김순자');
+    var time = now;
+    await open(tester, clock: () => time);
+    final coins = find.bySemanticsLabel(RegExp(r'^코인 \d+개. 오늘의 퀘스트'));
+
+    // One tap still opens the coins.
+    await tester.tap(coins);
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pumpAndSettle();
+    expect(find.text('오늘의 퀘스트'), findsOneWidget);
+    tester.state<NavigatorState>(find.byType(Navigator).first).pop();
+    await tester.pumpAndSettle();
+
+    for (var i = 0; i < 5; i++) {
+      await tester.tap(coins);
+      await tester.pump(const Duration(milliseconds: 150));
+    }
+    await tester.pumpAndSettle();
+    expect(find.text('김순자 · 가족 화면'), findsOneWidget);
+    expect(find.text('오늘의 퀘스트'), findsNothing);
+    expect(find.text('연결한 가족 (1:1)'), findsOneWidget);
+    await tap(tester, '가족 연결하기');
+    await tester.tap(find.widgetWithText(ChoiceChip, '아들'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '가족 이름 (선택)'),
+      '김민수',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, '전화번호'),
+      '010-1234-5678',
+    );
+    await tap(tester, '가족 연결 저장');
+    expect(find.text('아들 김민수 · 010-1234-5678'), findsOneWidget);
+    expect(find.text('연결한 가족 바꾸기'), findsOneWidget);
+    final saved = await YaksonPreferences().read();
+    expect(saved.guardian?.label, '아들');
+    expect(saved.guardian?.name, '김민수');
+
+    // The operator sees the same pair on the next refresh.
+    time = time.add(const Duration(minutes: 2));
+    await tester.pump(const Duration(seconds: 16));
+    final member =
+        (jsonDecode(
+                  ranked
+                      .lastWhere(
+                        (request) =>
+                            request.url.path.endsWith('boogi_member_sync'),
+                      )
+                      .body,
+                )
+                as Map<String, dynamic>)['p_member']
+            as Map<String, dynamic>;
+    expect(member['name'], '김순자');
+    expect(member['familyRelation'], '아들');
+    expect(member['familyName'], '김민수');
+    expect(member['familyPhone'], '01012345678');
+  });
+
   testWidgets('the ear check shows what was heard and why it stopped', (
     tester,
   ) async {
@@ -1614,7 +1754,11 @@ void main() {
     tester,
   ) async {
     await YaksonPreferences().writeSettings(
-      const AppSettings(aiKey: 'test-key', participant: 'BG-TEST01'),
+      const AppSettings(
+        nameAsked: true,
+        aiKey: 'test-key',
+        participant: 'BG-TEST01',
+      ),
     );
     await open(tester);
     await tap(tester, '내 약통');
@@ -1880,7 +2024,7 @@ void main() {
   ) async {
     await oneMedicine();
     await YaksonPreferences().writeSettings(
-      const AppSettings(aiKey: 'test-key'),
+      const AppSettings(nameAsked: true, aiKey: 'test-key'),
     );
     answer = (request) async => gemini('반가워요! 물 한 잔 드셨어요?');
     await open(tester);
@@ -1979,7 +2123,11 @@ void main() {
     tester,
   ) async {
     await YaksonPreferences().writeSettings(
-      const AppSettings(aiAgreed: true, participant: 'BG-TEST01'),
+      const AppSettings(
+        nameAsked: true,
+        aiAgreed: true,
+        participant: 'BG-TEST01',
+      ),
     );
     answer = (request) async => http.Response(
       jsonEncode({
@@ -2007,7 +2155,9 @@ void main() {
     tester,
   ) async {
     final prefs = YaksonPreferences();
-    await prefs.writeSettings(const AppSettings(aiKey: 'test-key'));
+    await prefs.writeSettings(
+      const AppSettings(nameAsked: true, aiKey: 'test-key'),
+    );
     answer = (request) async => gemini(
       jsonEncode({
         'medicines': [
@@ -2052,7 +2202,9 @@ void main() {
     final prefs = await oneMedicine();
     await prefs.writeGuardian(const Guardian('딸', '01000000000'));
     await prefs.writeName('보라님');
-    await prefs.writeSettings(const AppSettings(aiKey: 'secret-key'));
+    await prefs.writeSettings(
+      const AppSettings(nameAsked: true, aiKey: 'secret-key'),
+    );
     await open(tester);
     await family(tester);
     await tap(tester, '리빙랩 리포트 보내기\n이름·전화번호 없이 기록만 보내요');

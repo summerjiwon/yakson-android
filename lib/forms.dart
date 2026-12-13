@@ -439,6 +439,9 @@ class _MedicineFormState extends State<MedicineForm> {
   );
 }
 
+/// Who the one matched family member is to her.
+const familyRelations = ['딸', '아들', '며느리', '사위', '손주', '배우자', '형제·자매'];
+
 class GuardianForm extends StatefulWidget {
   const GuardianForm({
     super.key,
@@ -459,6 +462,7 @@ class _GuardianFormState extends State<GuardianForm> {
   final _form = GlobalKey<FormState>();
   late final _label = TextEditingController(text: widget.guardian?.label);
   late final _number = TextEditingController(text: widget.guardian?.number);
+  late final _name = TextEditingController(text: widget.guardian?.name);
   bool _saving = false;
 
   Future<void> _submit(Future<bool> Function() save) async {
@@ -478,7 +482,11 @@ class _GuardianFormState extends State<GuardianForm> {
     final label = _label.text.trim();
     _submit(
       () => widget.onSave(
-        Guardian(label.isEmpty ? '딸' : label, normalizedPhone(_number.text)!),
+        Guardian(
+          label.isEmpty ? '딸' : label,
+          normalizedPhone(_number.text)!,
+          name: _name.text.trim(),
+        ),
       ),
     );
   }
@@ -487,29 +495,55 @@ class _GuardianFormState extends State<GuardianForm> {
   void dispose() {
     _label.dispose();
     _number.dispose();
+    _name.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => FormPage(
-    title: '보호자 전화번호',
+    title: '연결한 가족 (1명)',
     child: Form(
       key: _form,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            '전화할 보호자 한 명을 등록해 주세요.',
+            '어르신과 1:1로 연결할 가족 한 명을 등록해 주세요. '
+            '부기가 이 번호로 전화를 걸어 드려요.',
             style: type(18, c: YaksonColor.secondary),
           ),
           const SizedBox(height: 16),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final relation in familyRelations)
+                ChoiceChip(
+                  label: Text(relation, style: type(17)),
+                  selected: _label.text.trim() == relation,
+                  onSelected: (_) => setState(() => _label.text = relation),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
           TextFormField(
             controller: _label,
+            maxLength: 10,
+            textInputAction: TextInputAction.next,
+            onChanged: (_) => setState(() {}),
+            decoration: const InputDecoration(
+              labelText: '어르신이 부르는 호칭',
+              hintText: '딸',
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextFormField(
+            controller: _name,
             maxLength: 20,
             textInputAction: TextInputAction.next,
             decoration: const InputDecoration(
-              labelText: '보호자 호칭',
-              hintText: '딸',
+              labelText: '가족 이름 (선택)',
+              hintText: '김지원',
             ),
           ),
           const SizedBox(height: 12),
@@ -524,13 +558,13 @@ class _GuardianFormState extends State<GuardianForm> {
           ),
           const SizedBox(height: 16),
           YaksonButton(
-            _saving ? '저장 중…' : '번호 저장',
+            _saving ? '저장 중…' : '가족 연결 저장',
             onPressed: _saving ? null : _save,
           ),
           if (widget.guardian != null) ...[
             const SizedBox(height: 10),
             YaksonButton(
-              '번호 지우기',
+              '연결 끊기',
               minHeight: 56,
               size: 18,
               background: YaksonColor.neutral,

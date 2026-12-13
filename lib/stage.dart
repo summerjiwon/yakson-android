@@ -138,6 +138,7 @@ class BoogiStage extends StatefulWidget {
     this.weather,
     this.onWeather,
     this.onClockTaps,
+    this.onCoinTaps,
   });
 
   final double height;
@@ -192,6 +193,10 @@ class BoogiStage extends StatefulWidget {
   /// the family or a helper, without a button the person may press by
   /// mistake.
   final VoidCallback? onClockTaps;
+
+  /// The coins were tapped five times in a row: the family's screen. With
+  /// it set, one tap waits a moment before opening the coins.
+  final VoidCallback? onCoinTaps;
 
   @override
   State<BoogiStage> createState() => _BoogiStageState();
@@ -281,6 +286,27 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
       _clockTapAt = null;
       widget.onClockTaps?.call();
     }
+  }
+
+  int _coinTaps = 0;
+  Timer? _coinWait;
+
+  void _tapCoins() {
+    final family = widget.onCoinTaps;
+    if (family == null) return widget.onCoins();
+    _coinWait?.cancel();
+    _coinTaps++;
+    if (_coinTaps >= 5) {
+      _coinTaps = 0;
+      _coinWait = null;
+      family();
+      return;
+    }
+    _coinWait = Timer(const Duration(milliseconds: 450), () {
+      _coinWait = null;
+      _coinTaps = 0;
+      if (mounted) widget.onCoins();
+    });
   }
 
   DateTime _lastTalk = DateTime.now();
@@ -459,7 +485,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
 
   @override
   void dispose() {
-    for (final timer in [_typing, _hold, _back, _life, _gulls]) {
+    for (final timer in [_typing, _hold, _back, _life, _gulls, _coinWait]) {
       timer?.cancel();
     }
     for (final fx in _fx) {
@@ -1113,7 +1139,7 @@ class _BoogiStageState extends State<BoogiStage> with TickerProviderStateMixin {
                     ],
                     chip(
                       label: '코인 ${widget.boogi.coins}개. 오늘의 퀘스트와 순위',
-                      onTap: widget.onCoins,
+                      onTap: _tapCoins,
                       color: const Color(0xFFFFF3BF),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,

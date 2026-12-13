@@ -15,11 +15,17 @@ String? normalizedPhone(String input) {
   return number;
 }
 
+/// The one family member matched to this senior (1:1): who 부기 calls,
+/// and, when the senior agreed, who the operator sees beside her.
 class Guardian {
-  const Guardian(this.label, this.number);
+  const Guardian(this.label, this.number, {this.name = ''});
 
+  /// How she calls them: "딸", "아들".
   final String label;
   final String number;
+
+  /// Their own name, when given: "김지원".
+  final String name;
 
   factory Guardian.fromJson(Map<String, dynamic> json) {
     final label = (json['label'] as String).trim();
@@ -27,15 +33,23 @@ class Guardian {
     if (number == null || label.isEmpty) {
       throw const FormatException('Invalid guardian');
     }
-    return Guardian(label, number);
+    return Guardian(
+      label,
+      number,
+      name: (json['name'] as String? ?? '').trim(),
+    );
   }
 
-  Map<String, String> toJson() => {'label': label, 'number': number};
+  Map<String, String> toJson() => {
+    'label': label,
+    'number': number,
+    if (name.isNotEmpty) 'name': name,
+  };
 }
 
 enum DataSection {
   medication('yakson.regimen.v1', '등록한 약과 복약 기록'),
-  guardian('yakson.guardian.v1', '보호자 전화번호와 호칭'),
+  guardian('yakson.guardian.v1', '연결한 가족(보호자) 전화번호와 호칭'),
   name('yakson.demo.display_name', '내 이름·호칭'),
   boogi('yakson.boogi.v1', '부기 키우기와 코인'),
   health('yakson.health.v1', '건강 기록'),

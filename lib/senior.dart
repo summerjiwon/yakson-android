@@ -9,6 +9,7 @@ import 'family_ui.dart';
 import 'health.dart';
 import 'interactions.dart';
 import 'medicine_group.dart';
+import 'preferences.dart';
 import 'tokens.dart';
 
 const _weekdays = ['월', '화', '수', '목', '금', '토', '일'];
@@ -793,6 +794,16 @@ class MedicineList extends StatelessWidget {
   }
 }
 
+/// A Korean mobile number as people write it: 010-1234-5678.
+String phoneText(String number) {
+  if (RegExp(r'^01[0-9]{8,9}$').hasMatch(number)) {
+    final middle = number.length == 11 ? 7 : 6;
+    return '${number.substring(0, 3)}-${number.substring(3, middle)}-'
+        '${number.substring(middle)}';
+  }
+  return number;
+}
+
 class FamilyPage extends StatelessWidget {
   const FamilyPage({
     super.key,
@@ -808,9 +819,17 @@ class FamilyPage extends StatelessWidget {
     this.onCare,
     this.onNotes,
     this.proofs = const {},
+    this.family,
+    this.onFamily,
   });
 
   final String name;
+
+  /// The one family member matched to her (1:1), if any.
+  final Guardian? family;
+
+  /// Opens the form that connects (or changes) that family member.
+  final VoidCallback? onFamily;
   final DateTime now;
   final DoseBook book;
   final HealthLog health;
@@ -882,6 +901,30 @@ class FamilyPage extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           child: Text('$name · 가족 화면', style: type(28, w: FontWeight.w800)),
         ),
+        if (onFamily case final VoidCallback connect) ...[
+          CardSurface(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text('연결한 가족 (1:1)', style: type(22, w: FontWeight.w800)),
+                const SizedBox(height: 4),
+                Text(switch (family) {
+                  null => '아직 연결한 가족이 없어요. $name과 1:1로 연결할 가족 한 명을 등록해 주세요.',
+                  final who =>
+                    '${who.label}${who.name.isEmpty ? '' : ' ${who.name}'} · ${phoneText(who.number)}',
+                }, style: type(19, c: YaksonColor.body)),
+                const SizedBox(height: 10),
+                YaksonButton(
+                  family == null ? '가족 연결하기' : '연결한 가족 바꾸기',
+                  minHeight: 60,
+                  size: 19,
+                  onPressed: connect,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+        ],
         if (unsure.isNotEmpty ||
             symptoms != null ||
             refills.isNotEmpty ||

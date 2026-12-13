@@ -91,7 +91,9 @@ Future<void> seed({String textSize = ''}) async {
   await prefs.writeName('순자 어머님');
   await prefs.writeGuardian(const Guardian('딸', '01012345678'));
   await prefs.writeBoogi(const BoogiState(coins: 120, xp: 260));
-  await prefs.writeSettings(AppSettings(textSize: textSize, weather: false));
+  await prefs.writeSettings(
+    AppSettings(textSize: textSize, weather: false, nameAsked: true),
+  );
 }
 
 Future<void> open(
@@ -334,6 +336,7 @@ void main() {
 
           // The coins open today's quests and the ranking.
           await tester.tap(find.bySemanticsLabel(RegExp(r'^코인 \d+개. 오늘의 퀘스트')));
+          await tester.pump(const Duration(milliseconds: 500));
           await tester.pumpAndSettle();
           await shot(tester, '${where}_03b_coins');
           await scrollDown(tester);
@@ -381,6 +384,29 @@ void main() {
         await shot(tester, '${size.name}_${screen.width.toInt()}_13_call');
         expect(find.text('받기'), findsWidgets);
       }
+    });
+
+    testWidgets('first-start name and family screen fit: ${size.label}', (
+      tester,
+    ) async {
+      await seed(textSize: size.name);
+      await YaksonPreferences().writeSettings(
+        AppSettings(textSize: size.name, weather: false),
+      );
+      await open(tester, const Size(320, 640));
+      expect(find.text('성함을 알려 주세요'), findsOneWidget);
+      await shot(tester, '${size.name}_320_14_name');
+      await tester.tap(find.text('보내지 않고 시작'));
+      await tester.pumpAndSettle();
+      final coins = find.bySemanticsLabel(RegExp(r'^코인 \d+개. 오늘의 퀘스트'));
+      for (var i = 0; i < 5; i++) {
+        await tester.tap(coins);
+        await tester.pump(const Duration(milliseconds: 150));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('연결한 가족 (1:1)'), findsOneWidget);
+      expect(find.text('딸 · 010-1234-5678'), findsOneWidget);
+      await shot(tester, '${size.name}_320_15_family');
     });
   }
 }
