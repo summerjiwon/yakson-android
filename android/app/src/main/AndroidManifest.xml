@@ -51,6 +51,24 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
+            <!-- The NFC keyring holds the app's download link (store/nfc).
+                 Where the app is installed, a tap opens 부기 instead of
+                 downloading it again; elsewhere no app takes the tag and the
+                 phone opens the link, which downloads the app as before. -->
+            <intent-filter>
+                <action android:name="android.nfc.action.NDEF_DISCOVERED"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data
+                    android:scheme="https"
+                    android:host="github.com"
+                    android:pathPrefix="/summerjiwon/yakson-android/raw/app-download/"/>
+            </intent-filter>
+            <!-- The app has no routes to open from a link: a keyring tap only
+                 brings 부기 up, it must not push the link as a page. -->
+            <meta-data
+              android:name="flutter_deeplinking_enabled"
+              android:value="false"
+              />
         </activity>
         <service
             android:name=".EarService"
