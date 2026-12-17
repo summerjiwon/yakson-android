@@ -51,10 +51,11 @@
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-            <!-- The NFC keyring holds the app's download link (store/nfc).
-                 Where the app is installed, a tap opens 부기 instead of
-                 downloading it again; elsewhere no app takes the tag and the
-                 phone opens the link, which downloads the app as before. -->
+            <!-- The NFC tags hold the app's download link (store/nfc). Chrome
+                 also takes every http(s) link on a tag, so the keyring adds an
+                 Android Application Record: Android then sends the tag to
+                 this package first, and this filter takes it here. A tag with
+                 the link alone may still open Chrome or offer a choice. -->
             <intent-filter>
                 <action android:name="android.nfc.action.NDEF_DISCOVERED"/>
                 <category android:name="android.intent.category.DEFAULT"/>
