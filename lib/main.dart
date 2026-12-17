@@ -16,6 +16,7 @@ import 'boogi.dart';
 import 'boogi_ui.dart';
 import 'dose.dart';
 import 'ear_keeper.dart';
+import 'envelope_photo.dart';
 import 'phone_setup.dart';
 import 'extras_ui.dart';
 import 'family_care.dart';
@@ -64,6 +65,7 @@ class YaksonApp extends StatelessWidget {
     this.listen,
     this.aiClient,
     this.pickImage,
+    this.shrinkPhoto,
     this.share,
     this.rankingClient,
     this.weatherClient,
@@ -89,6 +91,10 @@ class YaksonApp extends StatelessWidget {
   /// Sends requests to Gemini. Defaults to a plain HTTP client.
   final http.Client? aiClient;
   final PickImage? pickImage;
+
+  /// Makes a 약봉투 photo fit the operator's server. Defaults to
+  /// [shrinkEnvelope].
+  final ShrinkPhoto? shrinkPhoto;
   final ShareReport? share;
 
   /// Talks to the ranking server. Defaults to a plain HTTP client.
@@ -163,6 +169,7 @@ class YaksonApp extends StatelessWidget {
         listen: listen,
         aiClient: aiClient,
         pickImage: pickImage,
+        shrinkPhoto: shrinkPhoto,
         share: share,
         rankingClient: rankingClient,
         weatherClient: weatherClient,
@@ -227,6 +234,7 @@ class _Home extends StatefulWidget {
     required this.listen,
     required this.aiClient,
     required this.pickImage,
+    required this.shrinkPhoto,
     required this.share,
     required this.rankingClient,
     required this.weatherClient,
@@ -244,6 +252,7 @@ class _Home extends StatefulWidget {
   final Listen? listen;
   final http.Client? aiClient;
   final PickImage? pickImage;
+  final ShrinkPhoto? shrinkPhoto;
   final ShareReport? share;
   final http.Client? rankingClient;
   final http.Client? weatherClient;
@@ -445,6 +454,7 @@ class _HomeState extends State<_Home> {
     unawaited(_syncCare());
     unawaited(_syncLab());
     unawaited(_syncMember());
+    unawaited(_syncWatch());
     // The rest is for someone looking at the app. In the background (where
     // the app only stays awake to hear "부기야") the phone's own alarm
     // rings 부기's call, and attendance waits for the app to be opened.
@@ -781,6 +791,181 @@ class _HomeState extends State<_Home> {
   DateTime? _memberTried;
   bool _memberBusy = false;
 
+  /// What happened with 부기's calls and reminders, and which proof photos
+  /// reached the operator, for the admin site's care view.
+  final _careStore = CareStore();
+  AlarmLog _alarms = const AlarmLog();
+  SetupState? _setupSeen;
+  DateTime? _setupAt;
+  String? _watchSent;
+  DateTime? _watchSentAt;
+  DateTime? _watchTried;
+  DateTime? _photosTried;
+  bool _watchBusy = false;
+  bool _photosPending = true;
+
+  /// Notes what happened with 부기's call or reminder for the doses due at
+  /// [due]: kept on the phone, and sent with her care records if she agreed.
+  void _logAlarm(String kind, DateTime due, {bool phone = false}) {
+    final log = _alarms.add(
+      AlarmEvent(kind, due, widget.now(), phone: phone, call: _boogi.call),
+    );
+    _alarms = log;
+    unawaited(_careStore.writeAlarms(log).catchError((Object _) {}));
+  }
+
+  /// Sends her doses, alarms and new proof photos to the operator, when she
+  /// agreed to share her care: when they change (at most once a minute) and
+  /// at least every three hours. Her member row has to reach the server
+  /// first.
+  Future<void> _syncWatch({bool force = false}) async {
+    final settings = _settings;
+    if (!_loaded ||
+        !settings.shareMember ||
+        !settings.shareCare ||
+        _watchBusy ||
+        _memberSentAt == null) {
+      return;
+    }
+    final now = widget.now();
+    _watchBusy = true;
+    try {
+      final seen = _setupAt;
+      if (seen == null || now.difference(seen) > const Duration(minutes: 10)) {
+        _setupSeen = await _phoneSetup.state();
+        _setupAt = now;
+      }
+      final payload = carePayload(
+        participant: settings.participant,
+        secret: settings.rankSecret,
+        book: _book,
+        alarms: _alarms,
+        setup: _setupSeen,
+        call: _boogi.call,
+        now: now,
+        version: appVersion,
+      );
+      final key = jsonEncode(payload);
+      final sentAt = _watchSentAt;
+      final stale =
+          sentAt == null || now.difference(sentAt) > const Duration(hours: 3);
+      final tried = _watchTried;
+      final waiting =
+          tried != null && now.difference(tried) < const Duration(minutes: 1);
+      if ((key != _watchSent || stale) && (force || !waiting)) {
+        _watchTried = now;
+        await _memberServer.syncCare(payload);
+        _watchSent = key;
+        _watchSentAt = now;
+      }
+      final photosTried = _photosTried;
+      if (_photosPending &&
+          (force ||
+              photosTried == null ||
+              now.difference(photosTried) > const Duration(minutes: 1))) {
+        _photosTried = now;
+        if (await _sendPhotos(settings, now) &&
+            await _sendEnvelopes(settings)) {
+          _photosPending = false;
+        }
+      }
+    } on Object {
+      // Sent again on a later refresh.
+    } finally {
+      _watchBusy = false;
+    }
+  }
+
+  /// Sends the proof photos the operator does not have yet, one by one.
+  /// False when some have to wait for the next try.
+  Future<bool> _sendPhotos(AppSettings settings, DateTime now) async {
+    final photos = await _proofs.all();
+    final sent = await _careStore.sent();
+    final times = photos.keys.toList()..sort();
+    for (final due in times) {
+      final key = localStamp(due);
+      if (sent.contains(key)) continue;
+      final photo = photos[due]!;
+      // Too big for the operator's server: kept on the phone only.
+      if (photo.length <= 300000) {
+        try {
+          await _memberServer.putPhoto(
+            participant: settings.participant,
+            secret: settings.rankSecret,
+            due: due,
+            takenAt: _book
+                .onDay(due)
+                .where((dose) => dose.due == due && dose.takenAt != null)
+                .firstOrNull
+                ?.takenAt,
+            photo: photo,
+          );
+        } on MemberException catch (error) {
+          // Refused photos are not sent again; the rest wait for the next try.
+          if (!error.invalid) return false;
+        }
+      }
+      sent.add(key);
+      await _careStore.writeSent(sent, now);
+    }
+    return true;
+  }
+
+  /// Sends the 약봉투 photos waiting on the phone, oldest first. False when
+  /// some have to wait for the next try.
+  Future<bool> _sendEnvelopes(AppSettings settings) async {
+    for (final envelope in await _careStore.envelopes()) {
+      try {
+        await _memberServer.putEnvelope(
+          participant: settings.participant,
+          secret: settings.rankSecret,
+          envelope: envelope,
+        );
+      } on MemberException catch (error) {
+        // A refused photo is dropped; the rest wait for the next try.
+        if (!error.invalid) return false;
+      }
+      await _careStore.removeEnvelope(envelope.at);
+    }
+    return true;
+  }
+
+  /// Keeps the 약봉투 photo she registered [names] from, for the operator,
+  /// when she agreed to share her care; it is sent with her care records.
+  Future<void> _keepEnvelope(
+    Uint8List photo,
+    List<String> names,
+    DateTime at,
+  ) async {
+    if (!_settings.shareMember || !_settings.shareCare) return;
+    try {
+      final jpeg = await (widget.shrinkPhoto ?? shrinkEnvelope)(photo);
+      if (jpeg == null) return;
+      await _careStore.addEnvelope(Envelope(at, names, jpeg));
+    } on Object {
+      // Only the operator misses this photo.
+      return;
+    }
+    _photosPending = true;
+    if (mounted) unawaited(_syncWatch(force: true));
+  }
+
+  /// Forgets what was sent, so agreeing again sends everything anew. When
+  /// she [stop]s sharing, the 약봉투 photos still waiting go too.
+  Future<void> _forgetWatch({bool stop = false}) async {
+    _watchSent = null;
+    _watchSentAt = null;
+    _watchTried = null;
+    _photosTried = null;
+    _photosPending = true;
+    try {
+      await _careStore.clearSent();
+      if (stop) await _careStore.clearEnvelopes();
+    } on Object {
+      // Only means a photo may be sent twice.
+    }
+  }
+
   /// Sends her name, the one matched family member and her coins to the
   /// operator's admin site, when she agreed: when they change (at most
   /// once a minute) and at least every six hours. Quiet unless [report].
@@ -879,11 +1064,11 @@ class _HomeState extends State<_Home> {
                   child: Padding(
                     padding: const EdgeInsets.all(12),
                     child: Text(
-                      '운영 기관(부기 관리자)이 누가 함께하시는지와 코인 순위를 볼 수 '
-                      '있게, 이름·코인·연결한 가족 한 명(호칭·이름·전화번호)·최근 7일 '
-                      '복약률을 보내도 될까요? 부기 순위표에도 이 이름과 포인트가 나와 '
-                      '함께하는 분들이 서로 볼 수 있어요. 약 이름, 건강 기록, 사진, '
-                      '목소리, 위치는 보내지 않아요. 설정에서 언제든 그만 보낼 수 있어요.',
+                      '운영 기관(부기 관리자)이 누가 함께하시는지 보고 약을 잘 챙겨 '
+                      '드릴 수 있게, 이름·코인·연결한 가족 한 명(호칭·이름·전화번호)과 '
+                      '$careConsent 부기 순위표에도 이 이름과 포인트가 나와 함께하는 '
+                      '분들이 서로 볼 수 있어요. 건강 기록, 목소리, 위치는 보내지 '
+                      '않아요. 설정에서 언제든 그만 보낼 수 있어요.',
                       style: type(17, c: YaksonColor.body, height: 1.4),
                     ),
                   ),
@@ -927,6 +1112,9 @@ class _HomeState extends State<_Home> {
     var settings = _settings.copyWith(
       nameAsked: true,
       shareMember: agreed == true,
+      // The same agreement covers her medicine care.
+      shareCare: agreed == true,
+      careAsked: agreed == true ? true : null,
     );
     if (agreed == true) {
       // The same agreement puts her name on 부기's ranking.
@@ -939,10 +1127,100 @@ class _HomeState extends State<_Home> {
     }
     await _saveSettings(settings);
     if (agreed == true) {
-      unawaited(_syncMember(report: again));
+      await _forgetWatch();
+      unawaited(
+        _syncMember(report: again).then((_) => _syncWatch(force: true)),
+      );
       _rankSent = null;
       unawaited(_pushRank());
     }
+  }
+
+  /// Asks once, after the update, someone who already sends her name to the
+  /// operator whether her medicine care may go too. [again] asks from the
+  /// settings.
+  Future<void> _askCare({bool again = false}) async {
+    final settings = _settings;
+    if (!mounted ||
+        _dialogOpen ||
+        !settings.shareMember ||
+        settings.shareCare ||
+        (settings.careAsked && !again)) {
+      return;
+    }
+    _dialogOpen = true;
+    final bool? agreed;
+    try {
+      agreed = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('약 챙김 기록도 보낼까요?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(child: boogiPicture(BoogiArt.hello.asset, 96)),
+              const SizedBox(height: 8),
+              Text(
+                '운영 기관 관리자 선생님이 약을 제때 드셨는지 살피고 챙겨 드릴 수 '
+                '있게, $careConsent 설정에서 언제든 그만 보낼 수 있어요.',
+                style: type(18, c: YaksonColor.body, height: 1.45),
+              ),
+            ],
+          ),
+          actions: [
+            YaksonButton(
+              '네, 보낼게요',
+              minHeight: 60,
+              size: 19,
+              onPressed: () => Navigator.pop(context, true),
+            ),
+            const SizedBox(height: 8),
+            YaksonButton(
+              '보내지 않을래요',
+              minHeight: 56,
+              size: 18,
+              background: YaksonColor.neutral,
+              foreground: YaksonColor.primary,
+              onPressed: () => Navigator.pop(context, false),
+            ),
+          ],
+        ),
+      );
+    } finally {
+      _dialogOpen = false;
+    }
+    if (!mounted) return;
+    await _saveSettings(
+      _settings.copyWith(careAsked: true, shareCare: agreed == true),
+    );
+    if (agreed == true) {
+      await _forgetWatch();
+      unawaited(_syncWatch(force: true));
+      if (again) _notice('약 챙김 기록을 운영 기관에 보낼게요.');
+    }
+  }
+
+  /// Stops sending her medicine care and deletes what was sent; her name
+  /// and coins still go.
+  Future<void> _stopCare() async {
+    final settings = _settings;
+    if (settings.participant.isNotEmpty && settings.rankSecret.isNotEmpty) {
+      try {
+        await _memberServer.leaveCare(
+          participant: settings.participant,
+          secret: settings.rankSecret,
+        );
+      } on MemberException catch (error) {
+        _notice('${error.message} 잠시 뒤에 다시 해 주세요.');
+        return;
+      }
+    }
+    await _forgetWatch(stop: true);
+    await _saveSettings(_settings.copyWith(shareCare: false));
+    _notice('운영 기관에 보낸 약 챙김 기록과 사진을 지웠어요.');
   }
 
   /// Turns sending to the operator on (asks first) or off (deletes the
@@ -963,8 +1241,11 @@ class _HomeState extends State<_Home> {
     }
     _memberSent = null;
     _memberSentAt = null;
-    await _saveSettings(_settings.copyWith(shareMember: false));
-    _notice('운영 기관에 보낸 이름과 기록을 지웠어요.');
+    await _forgetWatch(stop: true);
+    await _saveSettings(
+      _settings.copyWith(shareMember: false, shareCare: false),
+    );
+    _notice('운영 기관에 보낸 이름과 기록, 사진을 지웠어요.');
   }
 
   /// The family's screen, from five quick taps on the coins.
@@ -1198,8 +1479,13 @@ class _HomeState extends State<_Home> {
     _seen.addAll(group.map((dose) => dose.key));
     unawaited(_stopRinging());
     if (how == CallLaunch.ringing && _boogi.call) {
-      unawaited(_ring(group, via: 'call'));
+      unawaited(_ring(group, via: 'call', phone: true));
     } else {
+      _logAlarm(
+        how == CallLaunch.answered ? 'answer' : 'open',
+        group.first.due,
+        phone: true,
+      );
       unawaited(
         _record(
           group,
@@ -1266,6 +1552,7 @@ class _HomeState extends State<_Home> {
     for (final dose in group) {
       _snoozed.remove(dose.key);
     }
+    if (!_boogi.call) _logAlarm('ring', group.first.due);
     unawaited(
       _boogi.call ? _ring(group) : _record(group, call: true, via: 'alarm'),
     );
@@ -1274,10 +1561,15 @@ class _HomeState extends State<_Home> {
   /// Shows 부기's incoming call. Answering asks about the medicine; later
   /// rings again in ten minutes; "알림으로" turns calls into quiet
   /// notifications from now on.
-  Future<void> _ring(List<Dose> doses, {String via = 'call'}) async {
+  Future<void> _ring(
+    List<Dose> doses, {
+    String via = 'call',
+    bool phone = false,
+  }) async {
     if (_dialogOpen) return;
     final names = _doseWords(doses);
     _dialogOpen = true;
+    _logAlarm('ring', doses.first.due, phone: phone);
     unawaited(_stopRinging());
     var rings = 0;
     final CallAnswer? answered;
@@ -1309,6 +1601,11 @@ class _HomeState extends State<_Home> {
       _dialogOpen = false;
     }
     if (!mounted) return;
+    _logAlarm(switch (answered) {
+      CallAnswer.answer => 'answer',
+      CallAnswer.quiet => 'quiet',
+      _ => 'later',
+    }, doses.first.due);
     if (answered == CallAnswer.quiet) {
       await _saveBoogi(_boogi.copyWith(call: false));
       if (!mounted) return;
@@ -1339,8 +1636,10 @@ class _HomeState extends State<_Home> {
     }
     try {
       final saved = await _prefs.read();
+      final alarms = await _careStore.alarms();
       if (!mounted) return;
       setState(() {
+        _alarms = alarms;
         _book = saved.book;
         _guardian = saved.guardian;
         _name = saved.name;
@@ -1365,6 +1664,7 @@ class _HomeState extends State<_Home> {
       switch (await _reminders.callLaunch()) {
         case CallLaunch.none:
           await _askName();
+          await _askCare();
           await _prepare();
           await _askTextSize();
           _listenOnOpen();
@@ -3004,6 +3304,8 @@ class _HomeState extends State<_Home> {
             await _proofs.write(doses.first.due, proof);
             final photos = await _proofs.on(now);
             if (mounted) setState(() => _proofPhotos = photos);
+            _photosPending = true;
+            unawaited(_syncWatch(force: true));
           } on Object {
             // The record and the coins are saved; the photo is a bonus.
           }
@@ -3946,6 +4248,9 @@ class _HomeState extends State<_Home> {
       );
     }
     if (!await _saveBook(book) || !mounted) return;
+    unawaited(
+      _keepEnvelope(image, [for (final item in chosen) item.name], now),
+    );
     _say(
       BoogiLine(
         BoogiArt.good.asset,
@@ -4732,6 +5037,12 @@ class _HomeState extends State<_Home> {
                 await _toggleShare();
                 if (context.mounted) refresh(() {});
               },
+              onCare: () async {
+                await (_settings.shareCare
+                    ? _stopCare()
+                    : _askCare(again: true));
+                if (context.mounted) refresh(() {});
+              },
               onVoice: (on) async {
                 await _saveBoogi(_boogi.copyWith(voice: on));
                 if (context.mounted) refresh(() {});
@@ -4820,6 +5131,7 @@ class _HomeState extends State<_Home> {
     required VoidCallback onGuardian,
     required VoidCallback onName,
     required VoidCallback onShare,
+    required VoidCallback onCare,
     required ValueChanged<bool> onVoice,
     required ValueChanged<bool> onCall,
     required ValueChanged<bool> onOuting,
@@ -4911,11 +5223,26 @@ class _HomeState extends State<_Home> {
             ),
             const SizedBox(height: 10),
             Text(
-              _settings.shareMember
-                  ? '운영 기관에 이름·코인·연결한 가족을 보내고 있어요.'
-                  : '운영 기관에 보내지 않아요(이 휴대폰에만 있어요).',
+              !_settings.shareMember
+                  ? '운영 기관에 보내지 않아요(이 휴대폰에만 있어요).'
+                  : _settings.shareCare
+                  ? '운영 기관에 이름·코인·연결한 가족과 약 챙김 기록'
+                        '(약 드신 기록·부기 전화·사진)을 보내고 있어요.'
+                  : '운영 기관에 이름·코인·연결한 가족을 보내고 있어요. '
+                        '약 챙김 기록과 사진은 보내지 않아요.',
               style: type(17, c: YaksonColor.secondary, height: 1.4),
             ),
+            if (_settings.shareMember) ...[
+              const SizedBox(height: 8),
+              YaksonButton(
+                _settings.shareCare ? '약 챙김 기록은 그만 보내기' : '약 챙김 기록도 보내기',
+                minHeight: 56,
+                size: 18,
+                background: YaksonColor.neutral,
+                foreground: YaksonColor.primary,
+                onPressed: onCare,
+              ),
+            ],
             const SizedBox(height: 8),
             YaksonButton(
               _settings.shareMember ? '운영 기관에 그만 보내기' : '운영 기관에 보내기',

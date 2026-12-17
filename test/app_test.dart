@@ -20,6 +20,7 @@ import 'package:yakson_care/family_ui.dart';
 import 'package:yakson_care/health.dart';
 import 'package:yakson_care/main.dart';
 import 'package:yakson_care/medicine_group.dart';
+import 'package:yakson_care/member.dart';
 import 'package:yakson_care/outing.dart';
 import 'package:yakson_care/phone_setup.dart';
 import 'package:yakson_care/preferences.dart';
@@ -77,6 +78,24 @@ class FakeVoiceNotes implements VoiceNoteDevice {
   @override
   Future<void> delete(String path) async => deleted.add(path);
 }
+
+/// A 2x2 JPEG, as the camera gives one (the operator's server takes only
+/// JPEG photos).
+final jpeg = base64Decode(
+  '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOj'
+  'M9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/2wBDARESEhgVGC8aGi9j'
+  'QjhCY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2NjY2'
+  'P/wAARCAACAAIDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL'
+  '/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0f'
+  'AkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1'
+  'dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1N'
+  'XW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQF'
+  'BgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRob'
+  'HBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVm'
+  'Z2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExc'
+  'bHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDpaKKK+KPS'
+  'P//Z',
+);
 
 /// A 1x1 PNG, so photos decode in tests.
 final png = base64Decode(
@@ -1465,6 +1484,9 @@ void main() {
     expect(saved.name, '김순자');
     expect(saved.settings.nameAsked, isTrue);
     expect(saved.settings.shareMember, isTrue);
+    // The same agreement covers her medicine care, asked about once only.
+    expect(saved.settings.shareCare, isTrue);
+    expect(saved.settings.careAsked, isTrue);
     expect(saved.settings.participant, startsWith('BG-'));
     final sync = ranked.lastWhere(
       (request) => request.url.path.endsWith('boogi_member_sync'),
@@ -1493,7 +1515,13 @@ void main() {
     // Stopping deletes the row on the server.
     await tap(tester, '내 약통');
     await tap(tester, '설정');
-    expect(find.text('운영 기관에 이름·코인·연결한 가족을 보내고 있어요.'), findsOneWidget);
+    expect(
+      find.text(
+        '운영 기관에 이름·코인·연결한 가족과 약 챙김 기록(약 드신 기록·부기 전화·사진)을 '
+        '보내고 있어요.',
+      ),
+      findsOneWidget,
+    );
     await tap(tester, '운영 기관에 그만 보내기');
     expect(
       ranked.where(
@@ -1501,8 +1529,14 @@ void main() {
       ),
       hasLength(1),
     );
-    expect((await YaksonPreferences().read()).settings.shareMember, isFalse);
+    final stopped = (await YaksonPreferences().read()).settings;
+    expect(stopped.shareMember, isFalse);
+    expect(stopped.shareCare, isFalse);
+    // The list is built as it scrolls: back up to the sharing card.
+    await top(tester);
+    await reveal(tester, find.text('운영 기관에 보내지 않아요(이 휴대폰에만 있어요).'));
     expect(find.text('운영 기관에 보내지 않아요(이 휴대폰에만 있어요).'), findsOneWidget);
+    expect(find.text('약 챙김 기록도 보내기'), findsNothing);
   });
 
   testWidgets('a name kept on the phone is never sent', (tester) async {
@@ -1525,12 +1559,234 @@ void main() {
     );
   });
 
+  testWidgets('someone already sending her name is asked once about her '
+      'care, and the operator then gets her doses, calls and photos', (
+    tester,
+  ) async {
+    final prefs = await oneMedicine();
+    await prefs.writeSettings(
+      const AppSettings(
+        nameAsked: true,
+        prepared: true,
+        shareMember: true,
+        participant: 'BG-TEST01',
+        rankSecret: 'abcdefghijklmnopqrstuvwxyz012345',
+      ),
+    );
+    await prefs.writeName('김순자');
+    // The phone does not let 부기's call fill a locked screen.
+    setup.now = const SetupState(fullScreen: false);
+    var time = now;
+    await open(tester, clock: () => time, pick: (_) async => jpeg);
+    expect(find.text('약 챙김 기록도 보낼까요?'), findsOneWidget);
+    expect(seen('약을 등록할 때 찍은 약봉투 사진을 보내도 될까요?'), findsOneWidget);
+    await tap(tester, '네, 보낼게요');
+    final agreed = (await prefs.read()).settings;
+    expect(agreed.shareCare, isTrue);
+    expect(agreed.careAsked, isTrue);
+
+    // She takes the medicine with a photo.
+    time = now.add(const Duration(minutes: 1));
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+    await tap(tester, '약 먹었어요');
+    await tap(tester, '사진 찍고 먹었어요\n약 사진으로 인증하면 코인 ${BoogiState.photoPay}개');
+    time = time.add(const Duration(minutes: 2));
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+
+    final care =
+        (jsonDecode(
+                  ranked
+                      .lastWhere(
+                        (request) =>
+                            request.url.path.endsWith('boogi_member_care_sync'),
+                      )
+                      .body,
+                )
+                as Map<String, dynamic>)['p_care']
+            as Map<String, dynamic>;
+    expect(care['day'], '2026-12-02');
+    expect(care['setup'], {
+      'notifications': true,
+      'exactAlarms': true,
+      'fullScreen': false,
+      'battery': true,
+    });
+    expect(care['today'], {'total': 1, 'taken': 1, 'missed': 0, 'unsure': 0});
+    final dose = (care['doses'] as List).single as Map<String, dynamic>;
+    expect(dose['medicine'], '혈압약');
+    expect(dose['due'], '2026-12-02T08:30:00');
+    expect(dose['status'], 'taken');
+    expect(dose['proof'], isTrue);
+    final photo =
+        jsonDecode(
+              ranked
+                  .singleWhere(
+                    (request) =>
+                        request.url.path.endsWith('boogi_member_photo_put'),
+                  )
+                  .body,
+            )
+            as Map<String, dynamic>;
+    expect(photo['p_participant'], 'BG-TEST01');
+    expect(photo['p_due'], '2026-12-02T08:30:00');
+    expect(base64Decode(photo['p_photo'] as String), jpeg);
+
+    // A photo goes once, even after more refreshes.
+    time = time.add(const Duration(minutes: 5));
+    await tester.pump(const Duration(seconds: 16));
+    expect(
+      ranked.where(
+        (request) => request.url.path.endsWith('boogi_member_photo_put'),
+      ),
+      hasLength(1),
+    );
+
+    // Asked once only.
+    await tester.pumpWidget(const SizedBox.shrink());
+    await open(tester, clock: () => time);
+    expect(find.text('약 챙김 기록도 보낼까요?'), findsNothing);
+
+    // The care records can stop on their own; her name still goes.
+    await tap(tester, '내 약통');
+    await tap(tester, '설정');
+    await tap(tester, '약 챙김 기록은 그만 보내기');
+    expect(
+      ranked.where(
+        (request) => request.url.path.endsWith('boogi_member_care_leave'),
+      ),
+      hasLength(1),
+    );
+    final stopped = (await prefs.read()).settings;
+    expect(stopped.shareCare, isFalse);
+    expect(stopped.shareMember, isTrue);
+    expect(
+      find.text('운영 기관에 이름·코인·연결한 가족을 보내고 있어요. 약 챙김 기록과 사진은 보내지 않아요.'),
+      findsOneWidget,
+    );
+    expect(find.text('약 챙김 기록도 보내기'), findsOneWidget);
+  });
+
+  testWidgets('the 약봉투 photo she registers medicines from reaches the '
+      'operator with her care records', (tester) async {
+    final prefs = YaksonPreferences();
+    await prefs.writeSettings(
+      const AppSettings(
+        nameAsked: true,
+        prepared: true,
+        aiKey: 'test-key',
+        shareMember: true,
+        shareCare: true,
+        careAsked: true,
+        participant: 'BG-TEST01',
+        rankSecret: 'abcdefghijklmnopqrstuvwxyz012345',
+      ),
+    );
+    await prefs.writeName('김순자');
+    answer = (request) async => gemini(
+      jsonEncode({
+        'medicines': [
+          {
+            'name': '노바스크정 5mg',
+            'note': '아침 식후 1정',
+            'times': ['08:00'],
+            'days': 28,
+          },
+          {
+            'name': '가스모틴정',
+            'note': '아침 식후',
+            'times': ['08:00'],
+            'days': 28,
+          },
+        ],
+      }),
+    );
+    var time = now;
+    await open(tester, clock: () => time, pick: (_) async => jpeg);
+    await tap(tester, '내 약통');
+    await tap(tester, '처방전 사진으로 등록\n약 봉지나 처방전을 찍으면 부기 AI가 읽어요');
+    await tap(tester, '사진 찍기');
+    await tap(tester, '선택한 약 등록하기');
+    if (find.text('확인').evaluate().isNotEmpty) await tap(tester, '확인');
+    time = time.add(const Duration(minutes: 2));
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pumpAndSettle();
+
+    final puts = ranked.where(
+      (request) => request.url.path.endsWith('boogi_member_envelope_put'),
+    );
+    final bag = jsonDecode(puts.single.body) as Map<String, dynamic>;
+    expect(bag['p_participant'], 'BG-TEST01');
+    expect(bag['p_taken'], '2026-12-02T08:30:00');
+    expect(bag['p_names'], ['노바스크정 5mg', '가스모틴정']);
+    expect(base64Decode(bag['p_photo'] as String), jpeg);
+    expect(await CareStore().envelopes(), isEmpty);
+
+    // Sent once.
+    time = time.add(const Duration(minutes: 5));
+    await tester.pump(const Duration(seconds: 16));
+    expect(
+      ranked.where(
+        (request) => request.url.path.endsWith('boogi_member_envelope_put'),
+      ),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('saying no to the care question sends no care records', (
+    tester,
+  ) async {
+    final prefs = await oneMedicine();
+    await prefs.writeSettings(
+      const AppSettings(
+        nameAsked: true,
+        shareMember: true,
+        participant: 'BG-TEST01',
+        rankSecret: 'abcdefghijklmnopqrstuvwxyz012345',
+      ),
+    );
+    await prefs.writeName('김순자');
+    await open(tester);
+    await tap(tester, '보내지 않을래요');
+    expect((await prefs.read()).settings.careAsked, isTrue);
+    await tester.pump(const Duration(seconds: 16));
+    expect(
+      ranked.where(
+        (request) =>
+            request.url.path.contains('boogi_member_care') ||
+            request.url.path.contains('boogi_member_photo'),
+      ),
+      isEmpty,
+    );
+    expect(
+      ranked.where((request) => request.url.path.endsWith('boogi_member_sync')),
+      isNotEmpty,
+    );
+  });
+
+  testWidgets('what she does with 부기\'s call is kept for the operator', (
+    tester,
+  ) async {
+    await oneMedicine();
+    reminders.launch = CallLaunch.ringing;
+    await open(tester);
+    expect(find.text('부기에게서 전화가 왔어요'), findsOneWidget);
+    await tap(tester, '나중에');
+    final log = await CareStore().alarms();
+    expect([for (final event in log.events) event.kind], ['ring', 'later']);
+    expect(log.events.first.phone, isTrue);
+    expect(log.events.first.due, DateTime(2026, 12, 2, 8, 30));
+    expect(log.events.last.phone, isFalse);
+  });
+
   testWidgets('five quick coin taps open the family screen to match one '
       'family member', (tester) async {
     await YaksonPreferences().writeSettings(
       const AppSettings(
         nameAsked: true,
         shareMember: true,
+        careAsked: true,
         participant: 'BG-TEST01',
         rankSecret: 'abcdefghijklmnopqrstuvwxyz012345',
       ),
@@ -2270,6 +2526,13 @@ void main() {
     expect(saved.map((item) => item.name), ['와파린정 2mg', '아스피린프로텍트정']);
     expect(saved.first.schedules.single.minute, 18 * 60 + 30);
     expect(saved.first.refill, DateTime(2026, 12, 30));
+    // Without her agreement the photo stays out of the operator's reach.
+    await tester.pump(const Duration(seconds: 16));
+    expect(await CareStore().envelopes(), isEmpty);
+    expect(
+      ranked.where((request) => request.url.path.contains('envelope')),
+      isEmpty,
+    );
   });
 
   testWidgets('the living-lab report hides identity', (tester) async {

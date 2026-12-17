@@ -37,6 +37,8 @@ class AppSettings {
     this.prepared = false,
     this.nameAsked = false,
     this.shareMember = false,
+    this.shareCare = false,
+    this.careAsked = false,
   });
 
   /// The family's own Google AI Studio (Gemini) API key, kept only on this
@@ -99,6 +101,14 @@ class AppSettings {
   /// matched family member to the operator's admin site.
   final bool shareMember;
 
+  /// Whether she also agreed to send her doses, how she answered 부기's
+  /// calls and her "사진 찍고 먹었어요" photos, so the operator can look
+  /// after her (needs [shareMember]).
+  final bool shareCare;
+
+  /// Whether she was asked about [shareCare], so it is asked once only.
+  final bool careAsked;
+
   /// 부기 tells today's weather in [district], read from Open-Meteo.
   final bool weather;
 
@@ -151,6 +161,8 @@ class AppSettings {
     bool? prepared,
     bool? nameAsked,
     bool? shareMember,
+    bool? shareCare,
+    bool? careAsked,
   }) => AppSettings(
     aiKey: aiKey ?? this.aiKey,
     aiModel: aiModel ?? this.aiModel,
@@ -174,6 +186,8 @@ class AppSettings {
     prepared: prepared ?? this.prepared,
     nameAsked: nameAsked ?? this.nameAsked,
     shareMember: shareMember ?? this.shareMember,
+    shareCare: shareCare ?? this.shareCare,
+    careAsked: careAsked ?? this.careAsked,
   );
 
   /// Gives the phone a participant code the first time it is needed.
@@ -222,6 +236,8 @@ class AppSettings {
       prepared: json['prepared'] as bool? ?? false,
       nameAsked: json['nameAsked'] as bool? ?? false,
       shareMember: json['shareMember'] as bool? ?? false,
+      shareCare: json['shareCare'] as bool? ?? false,
+      careAsked: json['careAsked'] as bool? ?? false,
     );
   }
 
@@ -248,6 +264,8 @@ class AppSettings {
     'prepared': prepared,
     'nameAsked': nameAsked,
     'shareMember': shareMember,
+    'shareCare': shareCare,
+    'careAsked': careAsked,
   };
 }
 

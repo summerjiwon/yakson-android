@@ -50,7 +50,8 @@ class MedicinePhotos {
 }
 
 /// Photos taken to show a medicine was taken, kept on the phone for a week
-/// so the family screen can show them. Never sent anywhere.
+/// so the family screen can show them. They reach the operator's admin
+/// site only when she agreed to share her medicine care (see carePayload).
 class ProofPhotos {
   ProofPhotos([SharedPreferencesAsync? prefs])
     : _prefs = prefs ?? SharedPreferencesAsync();
@@ -72,6 +73,36 @@ class ProofPhotos {
       if (minute == null || value is! String) continue;
       try {
         photos[minute] = base64Decode(value);
+      } on FormatException {
+        continue;
+      }
+    }
+    return photos;
+  }
+
+  /// Every photo kept, by the dose time it was for.
+  Future<Map<DateTime, Uint8List>> all() async {
+    final keys = (await _prefs.getKeys()).where(
+      (key) => key.startsWith(prefix),
+    );
+    if (keys.isEmpty) return {};
+    final values = await _prefs.getAll(allowList: keys.toSet());
+    final photos = <DateTime, Uint8List>{};
+    for (final MapEntry(:key, :value) in values.entries) {
+      final parts = key.substring(prefix.length).split('.');
+      final day = parts.length == 2 ? DateTime.tryParse(parts[0]) : null;
+      final minute = parts.length == 2 ? int.tryParse(parts[1]) : null;
+      if (day == null || minute == null || value is! String) continue;
+      try {
+        photos[DateTime(
+          day.year,
+          day.month,
+          day.day,
+          minute ~/ 60,
+          minute % 60,
+        )] = base64Decode(
+          value,
+        );
       } on FormatException {
         continue;
       }

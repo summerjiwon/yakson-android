@@ -50,11 +50,13 @@ Uri link(NdefRecord record) {
 void main() {
   const installTag = 'store/nfc/boogi-app.ndef';
   const keyring = 'store/nfc/boogi-keyring.ndef';
+  const adminTag = 'store/nfc/boogi-admin.ndef';
   const manifest = 'android/app/src/main/AndroidManifest.xml';
   const gradle = 'android/app/build.gradle.kts';
   final android = [
     installTag,
     keyring,
+    adminTag,
     manifest,
     gradle,
   ].every((path) => File(path).existsSync());
@@ -109,6 +111,27 @@ void main() {
         r'android:name="flutter_deeplinking_enabled"\s+android:value="false"',
       ).hasMatch(text),
       isTrue,
+    );
+  }, skip: !android);
+
+  test('the admins\' smart tok holds only the admin site, opened in the '
+      'browser', () {
+    final bytes = File(adminTag).readAsBytesSync();
+    final message = records(bytes);
+    expect(message, hasLength(1), reason: 'no app record');
+    final admin = link(message.single);
+    expect(admin.toString(), 'https://summerjiwon.github.io/yakson-android/');
+    expect(bytes.length + 3, lessThanOrEqualTo(144));
+    // The 부기 app does not take the admin site's link.
+    final filter = RegExp(
+      r'android\.nfc\.action\.NDEF_DISCOVERED.*?android:host="([^"]*)"',
+      dotAll: true,
+    ).firstMatch(File(manifest).readAsStringSync())!;
+    expect(admin.host, isNot(filter.group(1)));
+    // The same address is written down for typing into NFC Tools.
+    expect(
+      File('store/nfc/README.md').readAsStringSync(),
+      contains(admin.toString()),
     );
   }, skip: !android);
 }
